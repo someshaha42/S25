@@ -83,7 +83,7 @@ fun WorkspacePanelFrame(
                         val startY = down.position.y
                         var startedDrag = false
                         var prevY = startY
-                        val slop = viewConfiguration.touchSlop * 0.4f
+                        val slop = viewConfiguration.touchSlop * 0.7f
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)

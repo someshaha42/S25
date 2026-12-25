@@ -365,7 +365,8 @@ fun EditorScreen(
                 val canvasModifier = when {
                     state.isFullscreenPreview -> Modifier.fillMaxWidth().weight(1f)
                     focusLayout.isFocusActive -> Modifier.fillMaxWidth().height(focusLayout.canvasHeightDp.dp)
-                    else -> Modifier.fillMaxWidth().weight(state.splitterFraction.coerceIn(0.28f, 0.78f))
+                    workspaceHeightPx > 1f -> Modifier.fillMaxWidth().height(focusLayout.canvasHeightDp.dp)
+                    else -> Modifier.fillMaxWidth().weight(0.54f)
                 }
 
                 // BAR 2 — CANVAS BAR
@@ -457,13 +458,14 @@ fun EditorScreen(
                                             focusLayout.focusedStripHeightDp +
                                             focusLayout.panelHeightDp).dp
                                     )
+                                } else if (workspaceHeightPx > 1f) {
+                                    Modifier.weight(1f)
                                 } else {
-                                    Modifier.weight((1f - state.splitterFraction.coerceIn(0.28f, 0.78f)).coerceAtLeast(0.22f))
+                                    Modifier.weight(0.46f)
                                 }
                             )
                     ) {
-                        // BAR 3 — CLEAN CONTROL BAR: Undo, Redo, Delete | [ Play/Fullscreen | Stretch ] | Split
-                        // (Keyframe & Keyframe Graph moved into fixed floating pill right beside the selected layer!)
+                        // BAR 3 — CLEAN CONTROL BAR: Undo, Redo | [ Play/Pause ] | Delete, Split
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -473,7 +475,7 @@ fun EditorScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 2.dp),
+                                    .padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 UndoToolButton(
@@ -486,20 +488,18 @@ fun EditorScreen(
                                     onClick = { viewModel.redo() },
                                     modifier = Modifier.weight(1f)
                                 )
-                                DeleteLayerToolButton(
-                                    onClick = { viewModel.deleteSelectedLayer() },
-                                    modifier = Modifier.weight(1f)
-                                )
 
                                 PlayPauseToolButton(
                                     isPlaying = state.playback.isPlaying,
                                     onTogglePlayPause = { viewModel.togglePlayPause() },
                                     onToggleFullscreen = { viewModel.toggleFullscreenPreview() },
-                                    onDragSplitterDeltaPx = { deltaPx ->
-                                        viewModel.dragSplitterBy(deltaPx / workspaceHeightPx)
-                                    }
+                                    modifier = Modifier.weight(1f)
                                 )
 
+                                DeleteLayerToolButton(
+                                    onClick = { viewModel.deleteSelectedLayer() },
+                                    modifier = Modifier.weight(1f)
+                                )
                                 SplitClipToolButton(
                                     onClick = { viewModel.splitSelectedLayerAtPlayhead() },
                                     modifier = Modifier.weight(1f)
@@ -967,7 +967,7 @@ fun EditorScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 5.dp),
+                        .padding(top = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -988,7 +988,7 @@ fun EditorScreen(
                     state = toolbarPagerState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(70.dp)
+                        .height(54.dp)
                         .pointerInput(state.playback.isPlaying) {
                             if (!state.playback.isPlaying) return@pointerInput
                             awaitEachGesture {

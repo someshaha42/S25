@@ -46,12 +46,18 @@ class WorkspaceFocusService {
     companion object {
         const val CONTROL_BAR_HEIGHT_DP = 48f
         const val FOCUSED_STRIP_HEIGHT_DP = 72f
+        const val NORMAL_BOTTOM_TOOLBAR_HEIGHT_DP = 61f
+        // 28dp ruler + 8dp gap + (5 * 36dp tracks) + (4 * 12dp gaps) + 8dp breathing room = 272dp
+        const val NORMAL_FIVE_LAYER_VISIBLE_TIMELINE_DP = 272f
+        const val NORMAL_LOWER_SECTION_HEIGHT_DP =
+            CONTROL_BAR_HEIGHT_DP + NORMAL_FIVE_LAYER_VISIBLE_TIMELINE_DP + NORMAL_BOTTOM_TOOLBAR_HEIGHT_DP
         const val DEFAULT_PANEL_RATIO = 0.40f
         const val MAX_PANEL_RATIO = 0.62f
         const val MIN_CANVAS_HEIGHT_DP = 104f
         const val MIN_OPEN_PANEL_HEIGHT_DP = 84f
         const val COLLAPSE_FLOOR_HEIGHT_DP = 44f
         const val HARD_MIN_DRAG_HEIGHT_DP = 28f
+        const val CLOSE_DOWN_DRAG_HALF_RATIO = 0.50f
     }
 
     /**
@@ -65,16 +71,15 @@ class WorkspaceFocusService {
     var isActivelyResizing by mutableStateOf(false)
         private set
 
-    /**
-     * Tracks whether the service currently has an active focus session so closing a panel
-     * cleanly resets the override height for the next panel open.
-     */
     private var wasFocusActive: Boolean = false
+    private var dragStartPanelHeightDp: Float? = null
+    private var lastDefaultPanelHeightDp: Float = 280f
 
     fun syncMode(editorMode: EditorMode, activeOptionPanel: OptionPanelType?) {
         val isNowActive = editorMode == EditorMode.OPTION_PANEL && activeOptionPanel != null
         if (!isNowActive && wasFocusActive) {
             customPanelHeightDp = null
+            dragStartPanelHeightDp = null
             isActivelyResizing = false
         }
         wasFocusActive = isNowActive
@@ -91,7 +96,9 @@ class WorkspaceFocusService {
         val isFocusActive = editorMode == EditorMode.OPTION_PANEL && activeOptionPanel != null
 
         if (!isFocusActive) {
-            val canvasDp = (safeWorkspace * normalCanvasFraction.coerceIn(0.28f, 0.78f))
+            // Fixed balanced split: always show 5 full layer rows cleanly above the compact bottom toolbar.
+            val canvasDp = (safeWorkspace - NORMAL_LOWER_SECTION_HEIGHT_DP)
+                .coerceIn(safeWorkspace * 0.34f, safeWorkspace * 0.72f)
             return WorkspaceFocusLayout(
                 isFocusActive = false,
                 focusedLayerId = null,
@@ -116,6 +123,7 @@ class WorkspaceFocusService {
 
         val defaultPanelDp = (safeWorkspace * DEFAULT_PANEL_RATIO)
             .coerceIn(MIN_OPEN_PANEL_HEIGHT_DP.coerceAtMost(maxPanelDp), maxPanelDp)
+        lastDefaultPanelHeightDp = defaultPanelDp
 
         val activePanelDp = (customPanelHeightDp ?: defaultPanelDp)
             .coerceIn(HARD_MIN_DRAG_HEIGHT_DP, maxPanelDp)
@@ -132,20 +140,21 @@ class WorkspaceFocusService {
             panelHeightDp = activePanelDp,
             minOpenPanelHeightDp = MIN_OPEN_PANEL_HEIGHT_DP.coerceAtMost(maxPanelDp),
             maxPanelHeightDp = maxPanelDp,
-            collapseThresholdDp = COLLAPSE_FLOOR_HEIGHT_DP
+            collapseThresholdDp = maxOf(COLLAPSE_FLOOR_HEIGHT_DP, defaultPanelDp * CLOSE_DOWN_DRAG_HALF_RATIO)
         )
     }
 
     fun beginPanelResize(currentPanelHeightDp: Float, maxPanelHeightDp: Float) {
+        val clamped = currentPanelHeightDp.coerceIn(HARD_MIN_DRAG_HEIGHT_DP, maxPanelHeightDp)
         isActivelyResizing = true
-        customPanelHeightDp = currentPanelHeightDp.coerceIn(HARD_MIN_DRAG_HEIGHT_DP, maxPanelHeightDp)
+        dragStartPanelHeightDp = clamped
+        customPanelHeightDp = clamped
     }
 
     /**
      * Rigid 1:1 linear height step.
      * Dragging UP (`deltaYDp < 0`) increases panel height (and shrinks canvas).
      * Dragging DOWN (`deltaYDp > 0`) decreases panel height (and grows canvas).
-     * Never snaps closed mid-drag; only signals collapse when cleanly pushed down to the floor.
      */
     fun dragPanelResizeBy(deltaYDp: Float, maxPanelHeightDp: Float): PanelResizeStep {
         val current = customPanelHeightDp ?: return PanelResizeStep(MIN_OPEN_PANEL_HEIGHT_DP, false)
@@ -158,22 +167,31 @@ class WorkspaceFocusService {
     }
 
     /**
-     * Ends a rigid resize gesture. The panel stays strictly frozen where the user released it.
-     * Only collapses closed if the user pulled the Minus bar solidly down into the floor zone.
+     * Ends a rigid resize gesture:
+     * - If dragged down by at least HALF (50% of start height or 50% of default panel height)
+     *   or pushed down to the floor -> closes the option panel cleanly.
+     * - Small accidental pulls stay strictly open where released (never closes on a light touch).
      */
     fun endPanelResize(): Boolean {
         isActivelyResizing = false
         val finalHeight = customPanelHeightDp ?: return false
-        if (finalHeight <= COLLAPSE_FLOOR_HEIGHT_DP) {
+        val startHeight = dragStartPanelHeightDp ?: lastDefaultPanelHeightDp
+        dragStartPanelHeightDp = null
+
+        val draggedDownHalf = finalHeight <= startHeight * CLOSE_DOWN_DRAG_HALF_RATIO
+        val belowHalfDefault = finalHeight <= lastDefaultPanelHeightDp * CLOSE_DOWN_DRAG_HALF_RATIO
+        val atFloor = finalHeight <= COLLAPSE_FLOOR_HEIGHT_DP
+
+        if (draggedDownHalf || belowHalfDefault || atFloor) {
             customPanelHeightDp = null
             return true
         }
-        // Solid block behavior: stay locked at exact released height (no snap/bounce).
         return false
     }
 
     fun resetCustomHeight() {
         customPanelHeightDp = null
+        dragStartPanelHeightDp = null
         isActivelyResizing = false
     }
 }

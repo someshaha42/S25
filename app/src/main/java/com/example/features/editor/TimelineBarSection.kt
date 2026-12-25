@@ -484,7 +484,7 @@ fun TimelineBarSection(
         val rowStepDp = trackHeight + trackSpacing
         val rulerHeight = if (isFocusedSingleLayer) 22.dp else RULER_HEIGHT_DP
         val rulerToTracksGap = if (isFocusedSingleLayer) 4.dp else RULER_TO_TRACKS_GAP_DP
-        val tracksInnerBottomPad = if (isFocusedSingleLayer) 8.dp else 88.dp
+        val tracksInnerBottomPad = if (isFocusedSingleLayer) 8.dp else 72.dp
 
         val rowStepPx = with(density) { rowStepDp.toPx() }
         val trackHeightPx = with(density) { trackHeight.toPx() }
@@ -1632,25 +1632,27 @@ fun TimelineBarSection(
             val pillHeight = trackHeight
 
             if (floatingRowY >= rulerHeight - 2.dp && floatingRowY <= maxHeight) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 8.dp)
-                    .offset(y = floatingRowY)
-                    .zIndex(26f)
-            ) {
                 Row(
                     modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(y = floatingRowY)
                         .height(pillHeight)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(S5TimelineBg.copy(alpha = 0.94f))
-                        .border(1.dp, S5TimelineClipBorder.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
-                    verticalAlignment = Alignment.CenterVertically
+                        .zIndex(26f)
+                        .background(
+                            Brush.horizontalGradient(
+                                0.0f to Color.Transparent,
+                                0.24f to S5TimelineBg.copy(alpha = 0.86f),
+                                1.0f to S5TimelineBg.copy(alpha = 0.94f)
+                            )
+                        )
+                        .padding(start = 10.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    // Add / Remove Keyframe Diamond
+                    // Floating Add / Remove Keyframe Diamond (no boxed background — mirrors left Eye/Volume icons)
                     Box(
                         modifier = Modifier
-                            .size(width = 36.dp, height = pillHeight)
+                            .size(width = 32.dp, height = pillHeight)
                             .clickable {
                                 latestOnPausePlayback()
                                 onAddOrRemoveKeyframe()
@@ -1659,31 +1661,20 @@ fun TimelineBarSection(
                         contentAlignment = Alignment.Center
                     ) {
                         KeyframePlusGlyph(
-                            color = S5TimelineTimerCurrent,
+                            color = S5TimelineTimerCurrent.copy(alpha = 0.90f),
                             isRemoveMode = isAtExistingKf,
                             modifier = if (isAtExistingKf) {
-                                Modifier.size(width = 21.dp, height = 21.dp)
+                                Modifier.size(width = 20.dp, height = 20.dp)
                             } else {
-                                Modifier.size(width = 18.dp, height = 20.dp)
+                                Modifier.size(width = 17.dp, height = 19.dp)
                             }
                         )
                     }
 
-                    // Hairline separator
+                    // Floating Keyframe Curve / Graph Easing toggle (no boxed background — mirrors left Eye/Volume icons)
                     Box(
                         modifier = Modifier
-                            .width(0.8.dp)
-                            .height(18.dp)
-                            .background(S5TimelineClipBorder.copy(alpha = 0.35f))
-                    )
-
-                    // Keyframe Curve / Graph Easing toggle
-                    Box(
-                        modifier = Modifier
-                            .size(width = 36.dp, height = pillHeight)
-                            .background(
-                                if (isCurveGraphActive) S5TimelineSelection else Color.Transparent
-                            )
+                            .size(width = 32.dp, height = pillHeight)
                             .clickable {
                                 latestOnPausePlayback()
                                 onOpenCurveGraph()
@@ -1692,12 +1683,11 @@ fun TimelineBarSection(
                         contentAlignment = Alignment.Center
                     ) {
                         CurveGraphGlyph(
-                            color = if (isCurveGraphActive) S5TimelineBg else S5TimelineTimerCurrent,
-                            modifier = Modifier.size(18.dp)
+                            color = if (isCurveGraphActive) S5TimelineReorderGold else S5TimelineTimerCurrent.copy(alpha = 0.90f),
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
-            }
             }
         }
     }
