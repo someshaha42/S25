@@ -41,6 +41,9 @@
     <string name="reset_setting">Reset setting</string>
     <string name="object_duration">Object duration</string>
     <string name="theme_label">Theme</string>
+    <string name="timeline_speed_label">Timeline speed</string>
+    <string name="timeline_sensitivity_label">Touch sensitivity</string>
+    <string name="timeline_touch_response_label">Touch response time</string>
     <string name="cd_menu">Open navigation drawer</string>
     <string name="cd_settings">Open settings</string>
     <string name="cd_play_pause">Play or pause timeline</string>

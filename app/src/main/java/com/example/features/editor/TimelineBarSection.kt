@@ -1,13 +1,17 @@
 package com.example.features.editor
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -110,9 +114,9 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private const val MIN_LAYER_DURATION_US = 250_000L
-private const val LONG_PRESS_GRAB_MS = 220L
-private const val KEYFRAME_DRAG_HOLD_MS = 180L
+private const val DEFAULT_TOUCH_RESPONSE_MS = 160
 private const val MAX_TIMELINE_ZOOM = 240f
+private const val MAX_FLING_VELOCITY_PX_PER_SEC = 5200f
 
 // Measured exact proportions from reference video (44px clip height : 16px gap => 36dp : 12dp)
 private val RULER_HEIGHT_DP = 28.dp
@@ -159,6 +163,9 @@ fun TimelineBarSection(
     onMoveKeyframe: (String, String, Long) -> Unit = { _, _, _ -> },
     onEndKeyframeDrag: () -> Unit = {},
     onZoomTimelineBounded: ((Float, Float, Float) -> Unit)? = null,
+    speedScale: Float = 1.0f,
+    sensitivity: Float = 1.0f,
+    touchResponseMs: Int = DEFAULT_TOUCH_RESPONSE_MS,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -191,6 +198,18 @@ fun TimelineBarSection(
     val latestOnEndKeyframeDrag by rememberUpdatedState(onEndKeyframeDrag)
     val latestOnZoomBounded by rememberUpdatedState(onZoomTimelineBounded)
     val latestOnZoom by rememberUpdatedState(onZoomTimeline)
+    val clampedSpeedScale = speedScale.coerceIn(0.5f, 1.8f)
+    val clampedSensitivity = sensitivity.coerceIn(0.5f, 1.8f)
+    val clampedTouchResponseMs = touchResponseMs.coerceIn(100, 300)
+    val latestSpeedScale by rememberUpdatedState(clampedSpeedScale)
+    val latestSensitivity by rememberUpdatedState(clampedSensitivity)
+    val latestTouchResponseMs by rememberUpdatedState(clampedTouchResponseMs)
+    val timelineFlingBehavior = remember(clampedSpeedScale) {
+        ControlledTimelineFlingBehavior(
+            speedScale = clampedSpeedScale,
+            maxVelocityPxPerSec = MAX_FLING_VELOCITY_PX_PER_SEC * clampedSpeedScale
+        )
+    }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     // Container root bounds for edge auto-scroll math
@@ -269,11 +288,12 @@ fun TimelineBarSection(
             }
     }
 
-    // Continuous edge auto-scroll when dragging or trimming a clip near left or right edge
-    val edgeZonePx = with(density) { 46.dp.toPx() }
-    val snapThresholdPx = with(density) { 10.dp.toPx() }
-    val maxAutoScrollPxPerSec = with(density) { 640.dp.toPx() }
-    val minAutoScrollPxPerSec = with(density) { 150.dp.toPx() }
+    // Continuous edge auto-scroll with smooth quadratic ease-in velocity curve & fractional accumulator
+    val edgeZonePx = with(density) { 42.dp.toPx() }
+    val snapEnterPx = with(density) { (8f * clampedSensitivity.coerceIn(0.75f, 1.35f)).coerceIn(5.5f, 11.5f).dp.toPx() }
+    val snapExitPx = snapEnterPx * 1.6f
+    val minAutoScrollPxPerSec = with(density) { (24f * clampedSpeedScale).dp.toPx() }
+    val maxAutoScrollPxPerSec = with(density) { (400f * clampedSpeedScale).dp.toPx() }
 
     LaunchedEffect(draggingLayerId, activeTrimLayerId) {
         val activeDragId = draggingLayerId
@@ -281,6 +301,7 @@ fun TimelineBarSection(
         if (activeDragId == null && activeTrimId == null) return@LaunchedEffect
 
         var lastFrameNanos = 0L
+        var autoScrollAccumPx = 0f
         while (isActive) {
             withFrameNanos { frameNanos ->
                 val dtSec = if (lastFrameNanos == 0L) 0f else ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
@@ -293,52 +314,66 @@ fun TimelineBarSection(
                 val scrollSpeedPxPerSec = when {
                     localX < edgeZonePx -> {
                         val t = ((edgeZonePx - localX) / edgeZonePx).coerceIn(0f, 1f)
-                        -(minAutoScrollPxPerSec + (maxAutoScrollPxPerSec - minAutoScrollPxPerSec) * t)
+                        val eased = t * t
+                        -(minAutoScrollPxPerSec + (maxAutoScrollPxPerSec - minAutoScrollPxPerSec) * eased)
                     }
                     localX > widthPx - edgeZonePx -> {
                         val t = ((localX - (widthPx - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f)
-                        minAutoScrollPxPerSec + (maxAutoScrollPxPerSec - minAutoScrollPxPerSec) * t
+                        val eased = t * t
+                        minAutoScrollPxPerSec + (maxAutoScrollPxPerSec - minAutoScrollPxPerSec) * eased
                     }
-                    else -> 0f
+                    else -> {
+                        autoScrollAccumPx = 0f
+                        0f
+                    }
                 }
 
                 if (scrollSpeedPxPerSec != 0f) {
                     val curScroll = hScroll.value
                     val maxScroll = hScroll.maxValue.coerceAtLeast(0)
-                    val deltaPx = (scrollSpeedPxPerSec * dtSec).roundToInt()
-                    val targetScroll = (curScroll + deltaPx).coerceIn(0, maxScroll)
-                    if (targetScroll != curScroll) {
-                        isProgrammaticScroll = true
-                        try {
-                            hScroll.dispatchRawDelta((targetScroll - curScroll).toFloat())
-                        } finally {
-                            isProgrammaticScroll = false
-                        }
-                        val secPx = latestPxPerSecPx.coerceAtLeast(0.5f)
-                        val syncedTimeUs = ((targetScroll / secPx) * 1_000_000f)
-                            .toLong()
-                            .coerceIn(0L, latestEndingUs)
-                        latestOnScrubTo(syncedTimeUs)
-
-                        // Re-anchor dragged clip or trim edge seamlessly against the scrolled position
-                        if (activeDragId != null) {
-                            val totalDxPx = (dragCurrentFingerRootX - dragStartAnchorRootX) + (targetScroll - dragStartScrollPx)
-                            val dxUs = ((totalDxPx / secPx) * 1_000_000f).toLong()
-                            val nextStart = (dragInitialStartUs + dxUs).coerceAtLeast(0L)
-                            dragCurrentStartUs = nextStart
-                        } else if (activeTrimId != null) {
-                            val totalDxPx = (trimCurrentFingerRootX - trimStartAnchorRootX) + (targetScroll - trimStartScrollPx)
-                            val dxUs = ((totalDxPx / secPx) * 1_000_000f).toLong()
-                            if (activeTrimIsLeft) {
-                                val nextStart = (trimInitialEdgeUs + dxUs).coerceIn(0L, trimFixedEdgeUs - MIN_LAYER_DURATION_US)
-                                activeTrimStartUs = nextStart
-                                activeTrimDurationUs = trimFixedEdgeUs - nextStart
-                            } else {
-                                val minEnd = trimFixedEdgeUs + MIN_LAYER_DURATION_US
-                                val nextEnd = (trimInitialEdgeUs + dxUs).coerceAtLeast(minEnd)
-                                activeTrimStartUs = trimFixedEdgeUs
-                                activeTrimDurationUs = nextEnd - trimFixedEdgeUs
+                    autoScrollAccumPx += scrollSpeedPxPerSec * dtSec
+                    val deltaPx = autoScrollAccumPx.toInt()
+                    if (deltaPx != 0) {
+                        autoScrollAccumPx -= deltaPx
+                        val targetScroll = (curScroll + deltaPx).coerceIn(0, maxScroll)
+                        if (targetScroll != curScroll) {
+                            isProgrammaticScroll = true
+                            try {
+                                hScroll.dispatchRawDelta((targetScroll - curScroll).toFloat())
+                            } finally {
+                                isProgrammaticScroll = false
                             }
+                            val secPx = latestPxPerSecPx.coerceAtLeast(0.5f)
+                            val syncedTimeUs = ((targetScroll / secPx) * 1_000_000f)
+                                .toLong()
+                                .coerceIn(0L, latestEndingUs)
+                            latestOnScrubTo(syncedTimeUs)
+
+                            // Re-anchor dragged clip or trim edge seamlessly against the scrolled position
+                            if (activeDragId != null) {
+                                val totalDxPx = (dragCurrentFingerRootX - dragStartAnchorRootX) + (targetScroll - dragStartScrollPx)
+                                val dxUs = ((totalDxPx / secPx) * 1_000_000f).toLong()
+                                val nextStart = (dragInitialStartUs + dxUs).coerceAtLeast(0L)
+                                dragCurrentStartUs = nextStart
+                                snapGuideTimeUs = null
+                            } else if (activeTrimId != null) {
+                                val totalDxPx = (trimCurrentFingerRootX - trimStartAnchorRootX) + (targetScroll - trimStartScrollPx)
+                                val dxUs = ((totalDxPx / secPx) * 1_000_000f).toLong()
+                                if (activeTrimIsLeft) {
+                                    val nextStart = (trimInitialEdgeUs + dxUs).coerceIn(0L, trimFixedEdgeUs - MIN_LAYER_DURATION_US)
+                                    activeTrimStartUs = nextStart
+                                    activeTrimDurationUs = trimFixedEdgeUs - nextStart
+                                    snapGuideTimeUs = nextStart
+                                } else {
+                                    val minEnd = trimFixedEdgeUs + MIN_LAYER_DURATION_US
+                                    val nextEnd = (trimInitialEdgeUs + dxUs).coerceAtLeast(minEnd)
+                                    activeTrimStartUs = trimFixedEdgeUs
+                                    activeTrimDurationUs = nextEnd - trimFixedEdgeUs
+                                    snapGuideTimeUs = nextEnd
+                                }
+                            }
+                        } else {
+                            autoScrollAccumPx = 0f
                         }
                     }
                 }
@@ -370,9 +405,9 @@ fun TimelineBarSection(
                 rootLeftPx = bounds.left
                 rootRightPx = bounds.right
             }
-            // Two-finger horizontal pinch-to-zoom around fixed center playhead
+            // Two-finger horizontal pinch-to-zoom around fixed center playhead (damped sensitivity)
             .pointerInput(durationSec) {
-                val minHorizontalSpanPx = with(density) { 18.dp.toPx() }
+                val minHorizontalSpanPx = with(density) { 24.dp.toPx() }
                 awaitEachGesture {
                     var lastSpanX: Float? = null
                     try {
@@ -393,8 +428,10 @@ fun TimelineBarSection(
                                     if (prev == null) {
                                         lastSpanX = dx
                                     } else {
-                                        val factor = (dx / prev).coerceIn(0.70f, 1.38f)
-                                        if (abs(factor - 1f) > 0.005f) {
+                                        val rawRatio = dx / prev
+                                        val damped = 1f + (rawRatio - 1f) * (0.72f * latestSensitivity)
+                                        val factor = damped.coerceIn(0.84f, 1.18f)
+                                        if (abs(factor - 1f) > 0.012f) {
                                             val viewportDp = with(density) { size.width.toDp().value }.coerceAtLeast(180f)
                                             val minFitZoom = (viewportDp / durationSec.coerceAtLeast(1f)).coerceIn(0.05f, 12f)
                                             val bounded = latestOnZoomBounded
@@ -438,8 +475,9 @@ fun TimelineBarSection(
 
         val rowStepPx = with(density) { rowStepDp.toPx() }
         val trackHeightPx = with(density) { trackHeight.toPx() }
-        // Generous 28.dp vertical dead-zone keeps horizontal clip drags 100% locked flat on their row
-        val verticalUnlockPx = with(density) { 28.dp.toPx() }
+        // Calibrated vertical dead-zone keeps horizontal drags strictly flat on their row
+        val verticalUnlockPx = with(density) { (28f / clampedSensitivity).coerceIn(18f, 44f).dp.toPx() }
+        val horizontalDominancePx = with(density) { 18.dp.toPx() }
 
         val totalTracksHeight = if (trackRows.isEmpty()) {
             trackHeight
@@ -447,7 +485,7 @@ fun TimelineBarSection(
             trackHeight * trackRows.size + trackSpacing * (trackRows.size - 1)
         }
 
-        // Scrollable Timeline Content (strictly clamped at 00:00 and endingPointUs — NO wobble!)
+        // Scrollable Timeline Content (controlled fling velocity, strictly clamped at 00:00 and endingPointUs)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -461,6 +499,7 @@ fun TimelineBarSection(
                     .horizontalScroll(
                         state = hScroll,
                         enabled = draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming,
+                        flingBehavior = timelineFlingBehavior,
                         overscrollEffect = null
                     )
             ) {
@@ -751,7 +790,7 @@ fun TimelineBarSection(
                                                                             var movedPastSlop = false
                                                                             var releasedEarly = false
 
-                                                                            val finishedEarly = withTimeoutOrNull(LONG_PRESS_GRAB_MS) {
+                                                                            val finishedEarly = withTimeoutOrNull(latestTouchResponseMs.toLong()) {
                                                                                 while (true) {
                                                                                     val event = awaitPointerEvent(PointerEventPass.Main)
                                                                                     val change = event.changes.firstOrNull { it.id == down.id }
@@ -803,8 +842,10 @@ fun TimelineBarSection(
                                                                             var hoveredTargetIdx = startRowIdx
                                                                             var hoveredInsertAsNewRow = false
                                                                             var verticalUnlocked = false
+                                                                            var horizontalLocked = false
                                                                             var lastReportedGap: Int? = null
                                                                             var lastSnapUs: Long? = null
+                                                                            var snappedSideIsRight = false
 
                                                                             draggingLayerId = grabbedLayer.id
                                                                             dragInitialStartUs = initialStartUs
@@ -831,10 +872,13 @@ fun TimelineBarSection(
                                                                                     val dxUs = ((totalDxPx / secPx) * 1_000_000f).toLong()
                                                                                     val rawStartUs = (initialStartUs + dxUs).coerceAtLeast(0L)
 
-                                                                                    // Exact magnetic snapping to 00:00, playhead, and other clip edges
-                                                                                    val snapThresholdUs = ((snapThresholdPx / secPx) * 1_000_000f)
+                                                                                    // Magnetic snapping with hysteresis (zero tremor/flicker on clip boundaries)
+                                                                                    val enterThresholdUs = ((snapEnterPx / secPx) * 1_000_000f)
                                                                                         .toLong()
-                                                                                        .coerceAtLeast(40_000L)
+                                                                                        .coerceAtLeast(30_000L)
+                                                                                    val exitThresholdUs = ((snapExitPx / secPx) * 1_000_000f)
+                                                                                        .toLong()
+                                                                                        .coerceAtLeast(50_000L)
                                                                                     val candidates = buildList {
                                                                                         add(0L)
                                                                                         add(latestCurrentTimeUs)
@@ -845,26 +889,44 @@ fun TimelineBarSection(
                                                                                             }
                                                                                         }
                                                                                     }
-                                                                                    val leftSnap = findNearestSnap(rawStartUs, candidates, snapThresholdUs)
-                                                                                    val rightSnap = findNearestSnap(rawStartUs + durationUs, candidates, snapThresholdUs)
                                                                                     val snappedStartUs: Long
                                                                                     val guideUs: Long?
-                                                                                    when {
-                                                                                        rawStartUs == 0L -> {
-                                                                                            snappedStartUs = 0L
-                                                                                            guideUs = 0L
-                                                                                        }
-                                                                                        leftSnap != null && (rightSnap == null || abs(rawStartUs - leftSnap) <= abs((rawStartUs + durationUs) - rightSnap)) -> {
-                                                                                            snappedStartUs = leftSnap.coerceAtLeast(0L)
-                                                                                            guideUs = snappedStartUs
-                                                                                        }
-                                                                                        rightSnap != null -> {
-                                                                                            snappedStartUs = (rightSnap - durationUs).coerceAtLeast(0L)
-                                                                                            guideUs = rightSnap
-                                                                                        }
-                                                                                        else -> {
-                                                                                            snappedStartUs = rawStartUs
-                                                                                            guideUs = null
+                                                                                    if (rawStartUs == 0L) {
+                                                                                        snappedStartUs = 0L
+                                                                                        guideUs = 0L
+                                                                                        snappedSideIsRight = false
+                                                                                    } else {
+                                                                                        val prevLeft = if (!snappedSideIsRight) lastSnapUs else null
+                                                                                        val prevRight = if (snappedSideIsRight) lastSnapUs else null
+                                                                                        val leftSnap = resolveSnapWithHysteresis(
+                                                                                            rawUs = rawStartUs,
+                                                                                            candidates = candidates,
+                                                                                            currentSnapUs = prevLeft,
+                                                                                            enterThresholdUs = enterThresholdUs,
+                                                                                            exitThresholdUs = exitThresholdUs
+                                                                                        )
+                                                                                        val rightSnap = resolveSnapWithHysteresis(
+                                                                                            rawUs = rawStartUs + durationUs,
+                                                                                            candidates = candidates,
+                                                                                            currentSnapUs = prevRight,
+                                                                                            enterThresholdUs = enterThresholdUs,
+                                                                                            exitThresholdUs = exitThresholdUs
+                                                                                        )
+                                                                                        when {
+                                                                                            leftSnap != null && (rightSnap == null || abs(rawStartUs - leftSnap) <= abs((rawStartUs + durationUs) - rightSnap)) -> {
+                                                                                                snappedStartUs = leftSnap.coerceAtLeast(0L)
+                                                                                                guideUs = snappedStartUs
+                                                                                                snappedSideIsRight = false
+                                                                                            }
+                                                                                            rightSnap != null -> {
+                                                                                                snappedStartUs = (rightSnap - durationUs).coerceAtLeast(0L)
+                                                                                                guideUs = rightSnap
+                                                                                                snappedSideIsRight = true
+                                                                                            }
+                                                                                            else -> {
+                                                                                                snappedStartUs = rawStartUs
+                                                                                                guideUs = null
+                                                                                            }
                                                                                         }
                                                                                     }
 
@@ -875,10 +937,14 @@ fun TimelineBarSection(
                                                                                         }
                                                                                     }
 
-                                                                                    // Grounded discrete lane-locking (NO loose airplane/kite floating!)
+                                                                                    // Grounded discrete lane-locking with horizontal dominance lock & gap hysteresis
                                                                                     val rowsNow = groupLayersIntoRows(latestProject.layers)
                                                                                     val rowCount = rowsNow.size.coerceAtLeast(1)
-                                                                                    if (!verticalUnlocked && abs(rawDyPx) >= verticalUnlockPx) {
+                                                                                    if (!verticalUnlocked && !horizontalLocked && abs(totalDxPx) >= horizontalDominancePx && abs(rawDyPx) < verticalUnlockPx * 0.45f) {
+                                                                                        horizontalLocked = true
+                                                                                    }
+                                                                                    val effectiveUnlockPx = if (horizontalLocked) verticalUnlockPx * 1.35f else verticalUnlockPx
+                                                                                    if (!verticalUnlocked && abs(rawDyPx) >= effectiveUnlockPx) {
                                                                                         verticalUnlocked = true
                                                                                     }
                                                                                     val nextSnappedOffsetY: Float
@@ -893,9 +959,8 @@ fun TimelineBarSection(
                                                                                         val targetRowFloat = (centerY - trackHeightPx / 2f) / rowStepPx
                                                                                         val nearestRow = targetRowFloat.roundToInt().coerceIn(0, rowCount - 1)
                                                                                         val frac = abs(targetRowFloat - nearestRow)
-                                                                                        if (frac > 0.34f) {
-                                                                                            // Inside the gap between two rows -> show steady gold insertion line,
-                                                                                            // keep clip locked cleanly on nearest row slot (never floats in mid-air!)
+                                                                                        val enterGap = if (hoveredInsertAsNewRow) frac > 0.27f else frac > 0.37f
+                                                                                        if (enterGap) {
                                                                                             val matchedGap = (centerY / rowStepPx).roundToInt().coerceIn(0, rowCount)
                                                                                             hoveredTargetIdx = matchedGap
                                                                                             hoveredInsertAsNewRow = true
@@ -1068,7 +1133,8 @@ fun TimelineBarSection(
                                                                                                 .toLong()
                                                                                                 .coerceIn(0L, fixedEndUs - MIN_LAYER_DURATION_US)
 
-                                                                                            val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
+                                                                                            val enterThresholdUs = ((snapEnterPx / secPx) * 1_000_000f).toLong().coerceAtLeast(30_000L)
+                                                                                            val exitThresholdUs = ((snapExitPx / secPx) * 1_000_000f).toLong().coerceAtLeast(50_000L)
                                                                                             val candidates = buildList {
                                                                                                 add(0L)
                                                                                                 add(latestCurrentTimeUs)
@@ -1079,7 +1145,13 @@ fun TimelineBarSection(
                                                                                                     }
                                                                                                 }
                                                                                             }
-                                                                                            val snapped = findNearestSnap(rawStart, candidates, thresholdUs)
+                                                                                            val snapped = resolveSnapWithHysteresis(
+                                                                                                rawUs = rawStart,
+                                                                                                candidates = candidates,
+                                                                                                currentSnapUs = lastSnapUs,
+                                                                                                enterThresholdUs = enterThresholdUs,
+                                                                                                exitThresholdUs = exitThresholdUs
+                                                                                            )
                                                                                             nextStart = if (snapped != null && snapped in 0L..(fixedEndUs - MIN_LAYER_DURATION_US)) {
                                                                                                 if (snapped != lastSnapUs) {
                                                                                                     lastSnapUs = snapped
@@ -1175,7 +1247,8 @@ fun TimelineBarSection(
                                                                                                 .toLong()
                                                                                                 .coerceAtLeast(minEndUs)
 
-                                                                                            val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
+                                                                                            val enterThresholdUs = ((snapEnterPx / secPx) * 1_000_000f).toLong().coerceAtLeast(30_000L)
+                                                                                            val exitThresholdUs = ((snapExitPx / secPx) * 1_000_000f).toLong().coerceAtLeast(50_000L)
                                                                                             val candidates = buildList {
                                                                                                 add(latestCurrentTimeUs)
                                                                                                 latestProject.layers.forEach { other ->
@@ -1185,7 +1258,13 @@ fun TimelineBarSection(
                                                                                                     }
                                                                                                 }
                                                                                             }
-                                                                                            val snapped = findNearestSnap(rawEnd, candidates, thresholdUs)
+                                                                                            val snapped = resolveSnapWithHysteresis(
+                                                                                                rawUs = rawEnd,
+                                                                                                candidates = candidates,
+                                                                                                currentSnapUs = lastSnapUs,
+                                                                                                enterThresholdUs = enterThresholdUs,
+                                                                                                exitThresholdUs = exitThresholdUs
+                                                                                            )
                                                                                             val finalEnd = if (snapped != null && snapped >= minEndUs) {
                                                                                                 if (snapped != lastSnapUs) {
                                                                                                     lastSnapUs = snapped
@@ -1269,7 +1348,8 @@ fun TimelineBarSection(
                                                                                     val slop = viewConfiguration.touchSlop
                                                                                     val downPos = down.position
                                                                                     var cancelledEarly = false
-                                                                                    val finishedEarly = withTimeoutOrNull(KEYFRAME_DRAG_HOLD_MS) {
+                                                                                    val kfHoldMs = (latestTouchResponseMs.toLong() - 20L).coerceIn(90L, 260L)
+                                                                                    val finishedEarly = withTimeoutOrNull(kfHoldMs) {
                                                                                         while (true) {
                                                                                             val event = awaitPointerEvent(PointerEventPass.Initial)
                                                                                             val change = event.changes.firstOrNull { it.id == down.id }
@@ -1525,15 +1605,58 @@ private fun groupLayersIntoRows(layers: List<EditorLayer>): List<List<EditorLaye
         .map { entry -> entry.value.sortedBy { it.startTimeUs } }
 }
 
-private fun findNearestSnap(targetUs: Long, candidates: List<Long>, thresholdUs: Long): Long? {
+private fun resolveSnapWithHysteresis(
+    rawUs: Long,
+    candidates: List<Long>,
+    currentSnapUs: Long?,
+    enterThresholdUs: Long,
+    exitThresholdUs: Long
+): Long? {
+    if (currentSnapUs != null && abs(rawUs - currentSnapUs) <= exitThresholdUs) {
+        return currentSnapUs
+    }
     var best: Long? = null
-    var bestDist = thresholdUs
+    var bestDist = enterThresholdUs
     for (candidate in candidates) {
-        val dist = abs(targetUs - candidate)
+        val dist = abs(rawUs - candidate)
         if (dist <= bestDist) {
             bestDist = dist
             best = candidate
         }
     }
     return best
+}
+
+/**
+ * Controlled horizontal fling physics so scrubbing feels crisp and stops predictably
+ * instead of overshooting across long timelines.
+ */
+private class ControlledTimelineFlingBehavior(
+    private val speedScale: Float,
+    private val maxVelocityPxPerSec: Float
+) : FlingBehavior {
+    private val frictionMultiplier = (1.65f / speedScale.coerceIn(0.5f, 1.8f)).coerceIn(0.95f, 3.0f)
+    private val decaySpec = exponentialDecay<Float>(frictionMultiplier = frictionMultiplier)
+
+    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+        val scaledVelocity = (initialVelocity * speedScale)
+            .coerceIn(-maxVelocityPxPerSec, maxVelocityPxPerSec)
+        if (abs(scaledVelocity) < 80f) return 0f
+
+        var velocityLeft = scaledVelocity
+        var lastValue = 0f
+        androidx.compose.animation.core.AnimationState(
+            initialValue = 0f,
+            initialVelocity = scaledVelocity
+        ).animateDecay(decaySpec) {
+            val delta = value - lastValue
+            val consumed = scrollBy(delta)
+            lastValue = value
+            velocityLeft = this.velocity
+            if (abs(delta - consumed) > 0.5f) {
+                cancelAnimation()
+            }
+        }
+        return velocityLeft
+    }
 }

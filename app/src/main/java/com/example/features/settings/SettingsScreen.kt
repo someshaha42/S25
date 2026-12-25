@@ -175,6 +175,116 @@ fun SettingsScreen(
 
             HorizontalDivider(color = palette.divider)
 
+            // Timeline scroll & auto-scroll speed control
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.timeline_speed_label),
+                        color = palette.textPrimary,
+                        fontFamily = InterFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "${"%.2f".format(settings.timelineSpeedScale.coerceIn(0.5f, 1.8f))}x",
+                        color = S5Red,
+                        fontFamily = JetBrainsMonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+                Slider(
+                    value = settings.timelineSpeedScale.coerceIn(0.5f, 1.8f),
+                    onValueChange = { raw ->
+                        val rounded = (raw * 20f).roundToInt() / 20f
+                        onUpdateSettings { it.copy(timelineSpeedScale = rounded.coerceIn(0.5f, 1.8f)) }
+                    },
+                    valueRange = 0.5f..1.8f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.textPrimary,
+                        activeTrackColor = palette.textPrimary,
+                        inactiveTrackColor = palette.borderSubtle
+                    )
+                )
+            }
+
+            // Timeline zoom, snap, and lane-switch sensitivity control
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.timeline_sensitivity_label),
+                        color = palette.textPrimary,
+                        fontFamily = InterFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "${"%.2f".format(settings.timelineSensitivity.coerceIn(0.5f, 1.8f))}x",
+                        color = S5Red,
+                        fontFamily = JetBrainsMonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+                Slider(
+                    value = settings.timelineSensitivity.coerceIn(0.5f, 1.8f),
+                    onValueChange = { raw ->
+                        val rounded = (raw * 20f).roundToInt() / 20f
+                        onUpdateSettings { it.copy(timelineSensitivity = rounded.coerceIn(0.5f, 1.8f)) }
+                    },
+                    valueRange = 0.5f..1.8f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.textPrimary,
+                        activeTrackColor = palette.textPrimary,
+                        inactiveTrackColor = palette.borderSubtle
+                    )
+                )
+            }
+
+            // Clip grab / hold touch response time control
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.timeline_touch_response_label),
+                        color = palette.textPrimary,
+                        fontFamily = InterFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "${settings.timelineTouchResponseMs.coerceIn(100, 300)}ms",
+                        color = S5Red,
+                        fontFamily = JetBrainsMonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+                Slider(
+                    value = settings.timelineTouchResponseMs.coerceIn(100, 300).toFloat(),
+                    onValueChange = { raw ->
+                        val stepped = ((raw / 10f).roundToInt() * 10).coerceIn(100, 300)
+                        onUpdateSettings { it.copy(timelineTouchResponseMs = stepped) }
+                    },
+                    valueRange = 100f..300f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.textPrimary,
+                        activeTrackColor = palette.textPrimary,
+                        inactiveTrackColor = palette.borderSubtle
+                    )
+                )
+            }
+
+            HorizontalDivider(color = palette.divider)
+
             // Theme dropdown: Dark / Light / System Default
             Row(
                 modifier = Modifier

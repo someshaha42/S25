@@ -784,6 +784,9 @@ fun EditorScreen(
                                     viewModel.moveKeyframeTimestamp(layerId, kfId, newTimeUs)
                                 },
                                 onEndKeyframeDrag = { viewModel.endKeyframeDrag() },
+                                speedScale = state.settings.timelineSpeedScale,
+                                sensitivity = state.settings.timelineSensitivity,
+                                touchResponseMs = state.settings.timelineTouchResponseMs,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)

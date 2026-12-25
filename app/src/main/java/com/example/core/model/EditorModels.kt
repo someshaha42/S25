@@ -1245,7 +1245,10 @@ data class ExportHistoryEntry(
 @Serializable
 data class EditorSettings(
     val objectDurationSec: Float = 5.0f,
-    val themeMode: ThemeMode = ThemeMode.DARK
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val timelineSpeedScale: Float = 1.0f,
+    val timelineSensitivity: Float = 1.0f,
+    val timelineTouchResponseMs: Int = 160
 )
 
 @Serializable
