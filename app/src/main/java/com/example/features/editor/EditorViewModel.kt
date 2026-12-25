@@ -282,23 +282,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Navigation & Projects ----
 
     fun openProject(projectId: String) {
-        val rawProject = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
-        val normalizedLayers = ensureUniqueTrackRows(rawProject.layers)
-        val project = if (normalizedLayers != rawProject.layers) {
-            rawProject.copy(layers = normalizedLayers)
-        } else {
-            rawProject
-        }
-        if (project !== rawProject) {
-            _uiState.update { st ->
-                st.copy(projects = st.projects.map { if (it.id == project.id) project else it })
-            }
-        }
+        val project = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
         historyService.clear()
         if (AppExportManager.state.value.projectId != project.id) {
             AppExportManager.resetIfNotRunning()
         }
         val firstLayer = project.layers.lastOrNull()
+        val durationSec = (project.endingPointUs / 1_000_000f).coerceAtLeast(1f)
+        val initialZoomPxPerSec = when {
+            durationSec >= 300f -> 14f   // Matches video's 00:00 • 00:10 scale for long 5-15+ min projects
+            durationSec >= 60f -> 26f
+            durationSec >= 20f -> 44f
+            else -> 68f
+        }
         _uiState.update {
             it.copy(
                 route = AppRoute.EDITOR,
@@ -309,6 +305,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 activeOverlay = OverlayScreen.NONE,
                 isFullscreenPreview = false,
                 isLayoutAdjustMode = false,
+                timelineZoomPxPerSec = initialZoomPxPerSec,
                 playback = PlaybackState(
                     isPlaying = false,
                     currentTimeUs = 0L,
@@ -536,10 +533,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun zoomTimeline(scaleFactor: Float) {
+    fun zoomTimeline(scaleFactor: Float, minZoomPxPerSec: Float = 0.15f, maxZoomPxPerSec: Float = 240f) {
         _uiState.update { state ->
+            val projectDurSec = ((state.activeProject?.endingPointUs ?: 4_500_000L) / 1_000_000f).coerceAtLeast(1f)
+            val safeMin = minZoomPxPerSec.coerceIn(0.05f, 12f).coerceAtMost(maxZoomPxPerSec)
+            val adaptiveMin = (240f / projectDurSec).coerceIn(0.05f, safeMin)
             val rawZoom = state.timelineZoomPxPerSec * scaleFactor
-            val nextZoom = if (rawZoom.isFinite() && rawZoom > 0f) rawZoom else state.timelineZoomPxPerSec
+            val nextZoom = if (rawZoom.isFinite() && rawZoom > 0f) {
+                rawZoom.coerceIn(adaptiveMin, maxZoomPxPerSec)
+            } else {
+                state.timelineZoomPxPerSec.coerceIn(adaptiveMin, maxZoomPxPerSec)
+            }
             val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(nextZoom)
             val selectedTrack = state.activeProject?.keyframeTracks?.get(state.selectedLayerId)
             val activeKf = TimelineTrackingService.findKeyframeAt(
@@ -843,23 +847,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             isBaseLayer = false
         )
         updateActiveProject(pushUndo = true) { p ->
-            val nextTrackIdx = (p.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
-            val independentRight = right.copy(trackIndex = nextTrackIdx)
+            // Keep BOTH split halves side-by-side on the EXACT same track row (never jump up/down).
+            val sameRowRight = right.copy(trackIndex = layer.trackIndex)
             val nextLayers = p.layers.flatMap {
-                if (it.id == layer.id) listOf(left, independentRight) else listOf(it)
+                if (it.id == layer.id) listOf(left, sameRowRight) else listOf(it)
             }
-            p.copy(layers = ensureUniqueTrackRows(nextLayers))
+            p.copy(layers = nextLayers)
         }
         selectLayer(right.id)
         showToast("Layer split")
-    }
-
-    private fun ensureUniqueTrackRows(layers: List<EditorLayer>): List<EditorLayer> {
-        if (layers.isEmpty()) return layers
-        val distinctTrackIds = layers.map { it.trackIndex }.distinct()
-        if (distinctTrackIds.size == layers.size) return layers
-        val sortedAsc = layers.sortedWith(compareBy<EditorLayer> { it.trackIndex }.thenBy { it.startTimeUs })
-        return sortedAsc.mapIndexed { idx, layer -> layer.copy(trackIndex = idx) }
     }
 
     fun beginTimelineLayerDrag() {
@@ -894,8 +890,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun setLayerRange(layerId: String, newStartTimeUs: Long, newDurationUs: Long) {
         val current = _uiState.value.activeProject ?: return
         val safeDur = newDurationUs.coerceAtLeast(250_000L)
-        val minStartUs = -(safeDur - 250_000L).coerceAtLeast(0L)
-        val safeStart = newStartTimeUs.coerceAtLeast(minStartUs)
+        val safeStart = newStartTimeUs.coerceAtLeast(0L)
         val updated = current.copy(
             layers = current.layers.map { l ->
                 if (l.id == layerId && !l.isLocked) {
@@ -964,52 +959,64 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val current = _uiState.value.activeProject ?: return
         val targetLayer = current.layers.firstOrNull { it.id == layerId } ?: return
-        val minVisibleUs = 250_000L.coerceAtMost(targetLayer.durationUs)
-        val minStartUs = -(targetLayer.durationUs - minVisibleUs).coerceAtLeast(0L)
-        val movedLayer = targetLayer.copy(startTimeUs = newStartTimeUs.coerceAtLeast(minStartUs))
+        val movedLayer = targetLayer.copy(startTimeUs = newStartTimeUs.coerceAtLeast(0L))
 
-        fun applyRippleInsert(existingOthers: List<EditorLayer>, inserted: EditorLayer): List<EditorLayer> {
-            val pivotUs = ripplePushFromTimeUs ?: return (existingOthers + inserted).sortedBy { it.startTimeUs }
-            val sortedOthers = existingOthers.sortedBy { it.startTimeUs }
-            var cursorEndUs = inserted.endTimeUs
-            val result = ArrayList<EditorLayer>(sortedOthers.size + 1)
-            result.add(inserted)
-            for (other in sortedOthers) {
-                if (other.startTimeUs >= pivotUs - 50_000L) {
-                    val placed = if (other.startTimeUs < cursorEndUs) {
-                        other.copy(startTimeUs = cursorEndUs)
-                    } else {
-                        other
-                    }
-                    cursorEndUs = maxOf(cursorEndUs, placed.endTimeUs)
-                    result.add(placed)
-                } else {
-                    result.add(other)
+        // Build current visual rows sorted top (highest trackIndex) to bottom (lowest trackIndex)
+        val visualRows = current.layers
+            .groupBy { it.trackIndex }
+            .entries
+            .sortedByDescending { it.key }
+            .map { entry -> entry.value.sortedBy { it.startTimeUs }.toMutableList() }
+            .toMutableList()
+
+        // Remove moving clip from its original row (keep original row alive if siblings remain)
+        val origRowIdx = visualRows.indexOfFirst { row -> row.any { it.id == layerId } }
+        if (origRowIdx < 0) return
+        val origRow = visualRows[origRowIdx]
+        origRow.removeAll { it.id == layerId }
+        val removedOrigRow = origRow.isEmpty()
+
+        val nextVisualRows = mutableListOf<MutableList<EditorLayer>>()
+        if (insertAsNewRow) {
+            val clampedGap = targetVisualRow.coerceIn(0, visualRows.size)
+            visualRows.forEachIndexed { idx, row ->
+                if (idx == clampedGap) nextVisualRows.add(mutableListOf(movedLayer))
+                if (row.isNotEmpty()) nextVisualRows.add(row)
+            }
+            if (clampedGap >= visualRows.size) {
+                nextVisualRows.add(mutableListOf(movedLayer))
+            }
+        } else {
+            val safeTargetRow = targetVisualRow.coerceIn(0, (visualRows.size - 1).coerceAtLeast(0))
+            visualRows.forEachIndexed { idx, row ->
+                if (idx == safeTargetRow) {
+                    val others = row.sortedBy { it.startTimeUs }
+                    val placedStart = resolveNonOverlappingStartUs(movedLayer.startTimeUs, movedLayer.durationUs, others)
+                    val placed = movedLayer.copy(startTimeUs = placedStart)
+                    val merged = (others + placed).sortedBy { it.startTimeUs }.toMutableList()
+                    nextVisualRows.add(merged)
+                } else if (row.isNotEmpty()) {
+                    nextVisualRows.add(row)
                 }
             }
-            return result.sortedBy { it.startTimeUs }
-        }
-
-        val ordered = current.layers
-            .sortedByDescending { it.trackIndex }
-            .toMutableList()
-        val origRowIdx = ordered.indexOfFirst { it.id == layerId }
-        if (origRowIdx < 0) return
-
-        val updatedLayers = if (origRowIdx == targetVisualRow && !insertAsNewRow) {
-            ordered.map { if (it.id == layerId) movedLayer else it }
-        } else {
-            ordered.removeAt(origRowIdx)
-            val adjustedIdx = if (origRowIdx < targetVisualRow) {
-                targetVisualRow - 1
-            } else {
-                targetVisualRow
-            }.coerceIn(0, ordered.size)
-            ordered.add(adjustedIdx, movedLayer)
-            ordered.mapIndexed { visualIdx, item ->
-                item.copy(trackIndex = ordered.lastIndex - visualIdx)
+            if (nextVisualRows.none { r -> r.any { it.id == layerId } }) {
+                nextVisualRows.add(mutableListOf(movedLayer))
             }
         }
+
+        // Compact trackIndex cleanly (highest visual row = largest trackIndex = front on canvas)
+        val rowCount = nextVisualRows.size
+        val updatedLayers = buildList(current.layers.size) {
+            nextVisualRows.forEachIndexed { visualIdx, row ->
+                val newTrackIdx = (rowCount - 1) - visualIdx
+                row.forEach { item ->
+                    add(item.copy(trackIndex = newTrackIdx))
+                }
+            }
+        }
+
+        @Suppress("UNUSED_VARIABLE")
+        val _unused = removedOrigRow
 
         replaceProject(
             current.copy(
@@ -1017,6 +1024,39 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 modifiedAtMillis = System.currentTimeMillis()
             )
         )
+    }
+
+    private fun resolveNonOverlappingStartUs(
+        desiredStartUs: Long,
+        durationUs: Long,
+        others: List<EditorLayer>
+    ): Long {
+        val clamped = desiredStartUs.coerceAtLeast(0L)
+        fun overlaps(start: Long): Boolean {
+            val end = start + durationUs
+            return others.any { o -> start < o.endTimeUs && end > o.startTimeUs }
+        }
+        if (!overlaps(clamped)) return clamped
+
+        var bestStart = clamped
+        var bestDist = Long.MAX_VALUE
+        fun consider(cand: Long) {
+            if (cand < 0L || overlaps(cand)) return
+            val d = kotlin.math.abs(cand - clamped)
+            if (d < bestDist) {
+                bestDist = d
+                bestStart = cand
+            }
+        }
+        consider(0L)
+        others.forEach { other ->
+            consider(other.endTimeUs)
+            consider(other.startTimeUs - durationUs)
+        }
+        if (bestDist == Long.MAX_VALUE) {
+            bestStart = (others.maxOfOrNull { it.endTimeUs } ?: 0L).coerceAtLeast(0L)
+        }
+        return bestStart
     }
 
     fun moveLayerStart(layerId: String, deltaUs: Long) {

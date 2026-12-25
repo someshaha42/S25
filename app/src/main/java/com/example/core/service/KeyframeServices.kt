@@ -107,7 +107,7 @@ object TwoFingerGestureService {
 object TimelineTrackingService {
     const val SAME_TIMESTAMP_TOLERANCE_US = 33_000L // ~1 frame at 30fps
 
-    const val PLAYHEAD_WIDTH_DP = 2.5f
+    const val PLAYHEAD_WIDTH_DP = 1.5f
     const val KEYFRAME_INACTIVE_WIDTH_DP = 23f
     const val KEYFRAME_INACTIVE_HEIGHT_DP = 28f
     const val KEYFRAME_ACTIVE_WIDTH_DP = 35f

@@ -49,6 +49,21 @@ val S5SelectionWhite = Color(0xFFECEEF2)     // Clean soft-white selection borde
 val S5ScrimOverlay = Color(0xB8090B0F)       // Dialog & modal backdrop scrim
 val S5KeyframeRed = Color(0xFFE00000)        // Vivid red strictly for active keyframe markers & remove state
 
+// Exact video-sampled timeline surface, ruler, selection, and magnetic snap tokens
+val S5TimelineBg = Color(0xFF131313)          // Timeline matte charcoal-black canvas & inter-row gaps
+val S5TimelineSlot = Color(0xFF262626)        // Recessed track lane groove behind clips
+val S5TimelineSlotBorder = Color(0xFF2F2F2F)  // Subtle depth hairline on empty track slots
+val S5TimelineRulerText = Color(0xFF7A7A7A)   // Calm grey scrolling ruler timestamps
+val S5TimelineRulerDot = Color(0xFF666666)    // Midpoint ruler tick dot (•)
+val S5TimelineTimerCurrent = Color(0xFFFFFFFF)// Crisp white active playhead time (00:00)
+val S5TimelineTimerTotal = Color(0xFF9C9C9C)  // Muted grey total duration (/ 15:09)
+val S5TimelinePlayhead = Color(0xFFFFFFFF)    // Crisp solid white vertical playhead & wall glow
+val S5TimelineSelection = Color(0xFFFFFFFF)   // Selected clip white frame & trim handle caps
+val S5TimelineHandleNotch = Color(0xFF131313) // Vertical dark grip notch inside white trim handles
+val S5TimelineReorderGold = Color(0xFFE6B83E) // Warm amber-gold horizontal reorder gap guide line
+val S5TimelineBadgeBg = Color(0xB3000000)     // Semi-transparent dark duration pill badge
+val S5TimelineClipBorder = Color(0x28FFFFFF)  // Subtle edge hairline on unselected clips
+
 // Semantic compatibility aliases routed exclusively through the centralized palette above
 val S5Red = S5SoftWhite
 val S5RedBright = S5SoftWhite

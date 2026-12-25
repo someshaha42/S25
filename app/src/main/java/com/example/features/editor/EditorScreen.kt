@@ -761,6 +761,9 @@ fun EditorScreen(
                                 isPlaying = state.playback.isPlaying,
                                 onScrubTo = { viewModel.scrubTo(it) },
                                 onZoomTimeline = { viewModel.zoomTimeline(it) },
+                                onZoomTimelineBounded = { factor, minZoom, maxZoom ->
+                                    viewModel.zoomTimeline(factor, minZoom, maxZoom)
+                                },
                                 onToggleSelectLayer = { viewModel.selectLayer(it, toggleIfSame = true) },
                                 onSelectLayer = { viewModel.selectLayer(it, toggleIfSame = false) },
                                 onDeselectAll = { viewModel.selectLayer(null) },

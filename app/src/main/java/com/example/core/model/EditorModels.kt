@@ -1413,8 +1413,13 @@ fun formatTimeUs(timeUs: Long): String {
 }
 
 fun formatShortTimeUs(timeUs: Long): String {
-    val safeMs = (timeUs / 1000L).coerceAtLeast(0L)
-    val mins = safeMs / 60_000L
-    val secs = (safeMs % 60_000L) / 1000L
-    return "%02d:%02d".format(mins, secs)
+    val safeSec = (timeUs / 1_000_000L).coerceAtLeast(0L)
+    val hrs = safeSec / 3600L
+    val mins = (safeSec % 3600L) / 60L
+    val secs = safeSec % 60L
+    return if (hrs > 0L) {
+        "%d:%02d:%02d".format(hrs, mins, secs)
+    } else {
+        "%02d:%02d".format(mins, secs)
+    }
 }
