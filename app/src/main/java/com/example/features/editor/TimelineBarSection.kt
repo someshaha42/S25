@@ -37,6 +37,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -172,6 +174,8 @@ fun TimelineBarSection(
     isCurveGraphActive: Boolean = false,
     onAddOrRemoveKeyframe: () -> Unit = {},
     onOpenCurveGraph: () -> Unit = {},
+    onCancelOptionPanel: () -> Unit = {},
+    onApplyOptionPanel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -1451,59 +1455,100 @@ fun TimelineBarSection(
             }
         }
 
-        // Live Timer Readout ("00:00 / 00:05")
-        // - Normal mode: top-left ruler row
-        // - Focused option-panel mode: floating transparently on the LEFT side of the single layer row (no box/border)
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .then(
-                    if (isFocusedSingleLayer) {
-                        Modifier
-                            .offset(y = rulerToTracksGap)
-                            .height(trackHeight)
-                            .background(
-                                Brush.horizontalGradient(
-                                    0.0f to S5TimelineBg.copy(alpha = 0.94f),
-                                    0.78f to S5TimelineBg.copy(alpha = 0.86f),
-                                    1.0f to Color.Transparent
-                                )
-                            )
-                            .padding(start = 10.dp, end = 16.dp)
-                    } else {
-                        Modifier
-                            .height(rulerHeight)
-                            .background(
-                                Brush.horizontalGradient(
-                                    0.0f to S5TimelineBg,
-                                    0.78f to S5TimelineBg,
-                                    1.0f to Color.Transparent
-                                )
-                            )
-                            .padding(start = 10.dp, end = 22.dp)
-                    }
-                )
-                .zIndex(26f)
-                .testTag("timeline_duration_readout"),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val formattedTimer = buildAnnotatedString {
-                withStyle(SpanStyle(color = S5TimelineTimerCurrent, fontWeight = FontWeight.SemiBold)) {
-                    append(formatShortTimeUs(currentTimeUs))
+        // Left Floating Controls:
+        // - Option Panel mode (focused single layer): floating [ ✕  ✓ ] matching right-side [ ◇+  ∠ ] (no box/border)
+        // - Normal Edit mode: live Timer Readout ("00:00 / 00:05") at top-left of ruler row
+        if (isFocusedSingleLayer) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(y = rulerToTracksGap)
+                    .height(trackHeight)
+                    .zIndex(26f)
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to S5TimelineBg.copy(alpha = 0.94f),
+                            0.76f to S5TimelineBg.copy(alpha = 0.86f),
+                            1.0f to Color.Transparent
+                        )
+                    )
+                    .padding(start = 4.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start
+            ) {
+                // Close / Cancel without saving (keeps unsaved draft for next open)
+                Box(
+                    modifier = Modifier
+                        .size(width = 32.dp, height = trackHeight)
+                        .clickable {
+                            latestOnPausePlayback()
+                            onCancelOptionPanel()
+                        }
+                        .testTag("option_panel_cancel_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close without saving",
+                        tint = S5TimelineTimerCurrent.copy(alpha = 0.92f),
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
-                withStyle(SpanStyle(color = S5TimelineTimerTotal, fontWeight = FontWeight.Normal)) {
-                    append(" / ")
-                    append(formatShortTimeUs(endingUs))
+
+                // Apply / Save draft settings onto layer
+                Box(
+                    modifier = Modifier
+                        .size(width = 32.dp, height = trackHeight)
+                        .clickable {
+                            latestOnPausePlayback()
+                            onApplyOptionPanel()
+                        }
+                        .testTag("option_panel_apply_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Apply changes",
+                        tint = S5TimelineTimerCurrent.copy(alpha = 0.96f),
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             }
-            Text(
-                text = formattedTimer,
-                fontFamily = JetBrainsMonoFont,
-                fontSize = 10.5.sp,
-                maxLines = 1,
-                softWrap = false,
-                style = TextStyle(fontFeatureSettings = "tnum")
-            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .height(rulerHeight)
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to S5TimelineBg,
+                            0.78f to S5TimelineBg,
+                            1.0f to Color.Transparent
+                        )
+                    )
+                    .padding(start = 10.dp, end = 22.dp)
+                    .zIndex(26f)
+                    .testTag("timeline_duration_readout"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val formattedTimer = buildAnnotatedString {
+                    withStyle(SpanStyle(color = S5TimelineTimerCurrent, fontWeight = FontWeight.SemiBold)) {
+                        append(formatShortTimeUs(currentTimeUs))
+                    }
+                    withStyle(SpanStyle(color = S5TimelineTimerTotal, fontWeight = FontWeight.Normal)) {
+                        append(" / ")
+                        append(formatShortTimeUs(endingUs))
+                    }
+                }
+                Text(
+                    text = formattedTimer,
+                    fontFamily = JetBrainsMonoFont,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+            }
         }
 
         // Left-Rail Row Controls (Eye / Mute) — hidden in focused single-layer mode to keep layer strip clean

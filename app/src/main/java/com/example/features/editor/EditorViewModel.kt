@@ -246,6 +246,42 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var activeGestureSource: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
     private var activeGestureDirty: Boolean = false
     private var lastHandledExportCompletionId: Long = AppExportManager.state.value.completionEventId
+    private val savedPanelDrafts = mutableMapOf<Pair<String, OptionPanelType>, SavedPanelDraft>()
+
+    private data class SavedPanelDraft(
+        val draftTransform: TransformState? = null,
+        val draftShadow: LayerShadowBundle? = null,
+        val shadowTab: ShadowToolTab? = null,
+        val draftFadeIn: Float? = null,
+        val draftFadeOut: Float? = null,
+        val draftFilter: FilterSettings? = null,
+        val draftCrop: CropSettings? = null,
+        val draftText: TextStyleSettings? = null,
+        val draftVolume: Float? = null,
+        val draftSpeed: Float? = null,
+        val draftKeepPitch: Boolean? = null,
+        val draftPitch: Float? = null,
+        val draftSpeedMode: ClipSpeedMode? = null,
+        val draftAppliedSpeedMode: ClipSpeedMode? = null,
+        val draftSpeedCurveCategory: SpeedCurveCategory? = null,
+        val draftSpeedCurve: ClipSpeedCurveData? = null,
+        val draftSpeedActivePreset: ClipSpeedPreset? = null,
+        val draftSpeedRatePreset: ClipSpeedPreset? = null,
+        val draftSpeedRateCurve: ClipSpeedCurveData? = null,
+        val draftTimeRemapPreset: ClipSpeedPreset? = null,
+        val draftTimeRemapCurve: ClipSpeedCurveData? = null,
+        val draftSavedSpeedCurves: Map<ClipSpeedPreset, ClipSpeedCurveData>? = null,
+        val draftMask: LayerMaskData? = null,
+        val draftCanvasBackground: CanvasBackgroundSettings? = null,
+        val draftLayerBackground: CanvasBackgroundSettings? = null,
+        val draftEffect: EmbossEffectData? = null,
+        val draftDepthEffect: DepthEffectData? = null,
+        val draftUnifiedEffect: UnifiedEffectData? = null,
+        val drawingEditor: DrawingEditorState? = null
+    )
+
+    private fun panelDraftKey(panel: OptionPanelType, layerId: String?): Pair<String, OptionPanelType> =
+        (layerId ?: "__global__") to panel
 
     init {
         viewModelScope.launch {
@@ -290,6 +326,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun openProject(projectId: String) {
         val project = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
         historyService.clear()
+        savedPanelDrafts.clear()
         if (AppExportManager.state.value.projectId != project.id) {
             AppExportManager.resetIfNotRunning()
         }
@@ -1873,72 +1910,97 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             initSpeedRateCurve
         }
+        val keyLayerId = when (panel) {
+            OptionPanelType.SPEED -> speedTarget?.id
+            OptionPanelType.EFFECT -> targetBgLayer?.id ?: layer?.id
+            OptionPanelType.CANVAS_BACKGROUND -> null
+            OptionPanelType.MASK -> layer?.id ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }?.id
+            else -> layer?.id
+        }
+        val savedDraft = savedPanelDrafts[panelDraftKey(panel, keyLayerId)]
+
+        val resolvedTransform = if (panel == OptionPanelType.TRANSFORM && savedDraft?.draftTransform != null) {
+            savedDraft.draftTransform
+        } else {
+            currentLiveTransform
+        }
+        if (panel == OptionPanelType.TRANSFORM && layer != null && savedDraft?.draftTransform != null) {
+            transformStateService.set(layer.id, savedDraft.draftTransform)
+        }
+
         _uiState.update {
             it.copy(
                 editorMode = EditorMode.OPTION_PANEL,
                 activeOptionPanel = panel,
                 isLayoutAdjustMode = false,
-                draftShadow = layer?.shadowEffects ?: LayerShadowBundle(),
-                shadowTab = ShadowToolTab.SHADOW,
-                draftTransform = currentLiveTransform,
+                draftShadow = if (panel == OptionPanelType.SHADOW && savedDraft?.draftShadow != null) savedDraft.draftShadow else layer?.shadowEffects ?: LayerShadowBundle(),
+                shadowTab = if (panel == OptionPanelType.SHADOW && savedDraft?.shadowTab != null) savedDraft.shadowTab else ShadowToolTab.SHADOW,
+                draftTransform = resolvedTransform,
                 transformTab = TransformToolTab.MOVE,
                 transformMoveAxis = TransformMoveAxis.XY,
                 transformRotationAxis = TransformRotationAxis.Z,
                 isTransformScaleLinked = true,
-                draftFadeIn = layer?.fadeInSec ?: 0f,
-                draftFadeOut = layer?.fadeOutSec ?: 0f,
-                draftFilter = layer?.filter ?: FilterSettings(),
-                draftCrop = layer?.crop ?: CropSettings(),
+                draftFadeIn = if (savedDraft?.draftFadeIn != null) savedDraft.draftFadeIn else layer?.fadeInSec ?: 0f,
+                draftFadeOut = if (savedDraft?.draftFadeOut != null) savedDraft.draftFadeOut else layer?.fadeOutSec ?: 0f,
+                draftFilter = if (panel == OptionPanelType.FILTER && savedDraft?.draftFilter != null) savedDraft.draftFilter else layer?.filter ?: FilterSettings(),
+                draftCrop = if (savedDraft?.draftCrop != null) savedDraft.draftCrop else layer?.crop ?: CropSettings(),
                 draftText = if (panel == OptionPanelType.TEXT) {
-                    if (layer?.type == LayerType.TEXT) layer.textStyle ?: TextStyleSettings() else TextStyleSettings(text = "")
+                    savedDraft?.draftText
+                        ?: if (layer?.type == LayerType.TEXT) layer.textStyle ?: TextStyleSettings() else TextStyleSettings(text = "")
                 } else {
                     layer?.textStyle ?: TextStyleSettings()
                 },
                 focusTextInputTrigger = if (panel == OptionPanelType.TEXT) it.focusTextInputTrigger + 1 else it.focusTextInputTrigger,
-                draftVolume = layer?.audio?.volume ?: 1f,
-                draftSpeed = speedTarget?.speedMultiplier ?: 1f,
-                draftKeepPitch = speedTarget?.audio?.keepPitch ?: true,
-                draftPitch = speedTarget?.audio?.pitchSemitones ?: 0f,
-                draftSpeedMode = speedTarget?.speedMode?.takeIf { m -> m != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
-                draftAppliedSpeedMode = speedTarget?.speedMode?.takeIf { m -> m != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
-                draftSpeedCurveCategory = initSpeedCategory,
-                draftSpeedCurve = initActiveSpeedCurve,
-                draftSpeedActivePreset = initActiveSpeedPreset,
-                draftSpeedRatePreset = initSpeedRatePreset,
-                draftSpeedRateCurve = initSpeedRateCurve,
-                draftTimeRemapPreset = initTimeRemapPreset,
-                draftTimeRemapCurve = initTimeRemapCurve,
-                draftSavedSpeedCurves = initSavedSpeedCurves,
+                draftVolume = if (panel == OptionPanelType.VOLUME && savedDraft?.draftVolume != null) savedDraft.draftVolume else layer?.audio?.volume ?: 1f,
+                draftSpeed = if (panel == OptionPanelType.SPEED && savedDraft?.draftSpeed != null) savedDraft.draftSpeed else speedTarget?.speedMultiplier ?: 1f,
+                draftKeepPitch = if (panel == OptionPanelType.SPEED && savedDraft?.draftKeepPitch != null) savedDraft.draftKeepPitch else speedTarget?.audio?.keepPitch ?: true,
+                draftPitch = if (panel == OptionPanelType.SPEED && savedDraft?.draftPitch != null) savedDraft.draftPitch else speedTarget?.audio?.pitchSemitones ?: 0f,
+                draftSpeedMode = if (panel == OptionPanelType.SPEED && savedDraft?.draftSpeedMode != null) savedDraft.draftSpeedMode else speedTarget?.speedMode?.takeIf { m -> m != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
+                draftAppliedSpeedMode = if (panel == OptionPanelType.SPEED && savedDraft?.draftAppliedSpeedMode != null) savedDraft.draftAppliedSpeedMode else speedTarget?.speedMode?.takeIf { m -> m != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
+                draftSpeedCurveCategory = if (panel == OptionPanelType.SPEED && savedDraft?.draftSpeedCurveCategory != null) savedDraft.draftSpeedCurveCategory else initSpeedCategory,
+                draftSpeedCurve = if (panel == OptionPanelType.SPEED && savedDraft?.draftSpeedCurve != null) savedDraft.draftSpeedCurve else initActiveSpeedCurve,
+                draftSpeedActivePreset = if (panel == OptionPanelType.SPEED && savedDraft?.draftSpeedActivePreset != null) savedDraft.draftSpeedActivePreset else initActiveSpeedPreset,
+                draftSpeedRatePreset = if (panel == OptionPanelType.SPEED && savedDraft?.draftSpeedRatePreset != null) savedDraft.draftSpeedRatePreset else initSpeedRatePreset,
+                draftSpeedRateCurve = if (panel == OptionPanelType.SPEED && savedDraft?.draftSpeedRateCurve != null) savedDraft.draftSpeedRateCurve else initSpeedRateCurve,
+                draftTimeRemapPreset = if (panel == OptionPanelType.SPEED && savedDraft?.draftTimeRemapPreset != null) savedDraft.draftTimeRemapPreset else initTimeRemapPreset,
+                draftTimeRemapCurve = if (panel == OptionPanelType.SPEED && savedDraft?.draftTimeRemapCurve != null) savedDraft.draftTimeRemapCurve else initTimeRemapCurve,
+                draftSavedSpeedCurves = if (panel == OptionPanelType.SPEED && savedDraft?.draftSavedSpeedCurves != null) savedDraft.draftSavedSpeedCurves else initSavedSpeedCurves,
                 draftSpeedTargetLayerId = speedTarget?.id,
                 draftSpeedBaseDurationUs = speedTarget?.resolveBaseDurationUs() ?: 2_060_000L,
-                draftMask = ((layer ?: currentState.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.mask ?: LayerMaskData()).onOpenMaskPanel(),
+                draftMask = if (panel == OptionPanelType.MASK && savedDraft?.draftMask != null) {
+                    savedDraft.draftMask
+                } else {
+                    ((layer ?: currentState.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.mask ?: LayerMaskData()).onOpenMaskPanel()
+                },
                 isMaskAutoFitting = false,
                 maskAutoFitMessage = null,
-                draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
+                draftCanvasBackground = if (panel == OptionPanelType.CANVAS_BACKGROUND && savedDraft?.draftCanvasBackground != null) savedDraft.draftCanvasBackground else it.activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
                 canvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
                 draftBackgroundTargetLayerId = targetBgLayer?.id,
-                draftLayerBackground = targetBgLayer?.background ?: CanvasBackgroundSettings(),
+                draftLayerBackground = if (panel == OptionPanelType.CANVAS_BACKGROUND && savedDraft?.draftLayerBackground != null) savedDraft.draftLayerBackground else targetBgLayer?.background ?: CanvasBackgroundSettings(),
                 draftEffectTargetLayerId = targetBgLayer?.id,
-                draftEffect = targetBgLayer?.embossEffect ?: EmbossEffectData(),
-                draftDepthEffect = targetBgLayer?.depthEffect ?: DepthEffectData(),
-                draftUnifiedEffect = targetBgLayer?.unifiedEffect ?: UnifiedEffectData(),
+                draftEffect = if (panel == OptionPanelType.EFFECT && savedDraft?.draftEffect != null) savedDraft.draftEffect else targetBgLayer?.embossEffect ?: EmbossEffectData(),
+                draftDepthEffect = if (panel == OptionPanelType.EFFECT && savedDraft?.draftDepthEffect != null) savedDraft.draftDepthEffect else targetBgLayer?.depthEffect ?: DepthEffectData(),
+                draftUnifiedEffect = if (panel == OptionPanelType.EFFECT && savedDraft?.draftUnifiedEffect != null) savedDraft.draftUnifiedEffect else targetBgLayer?.unifiedEffect ?: UnifiedEffectData(),
                 isEffectSettingsOpen = false,
                 isEyedropperActive = false,
                 drawingEditor = if (panel == OptionPanelType.DRAWING) {
-                    val existingDraw = if (layer?.type == LayerType.DRAWING) layer else null
-                    val targetLayer = layer ?: activeProject?.layers
-                        ?.filter { !it.isHidden && it.type != LayerType.AUDIO && currentState.playback.currentTimeUs in it.startTimeUs..it.endTimeUs }
-                        ?.maxByOrNull { it.trackIndex }
-                    DrawingEditorState(
-                        activeDrawingLayerId = existingDraw?.id,
-                        draftData = existingDraw?.drawingData ?: DrawingLayerData(),
-                        maskTargetLayerId = targetLayer?.id,
-                        draftLayerEraserMask = targetLayer?.eraserMask ?: EraserMaskData(),
-                        maskBrushOn = true,
-                        maskHardness = 1f,
-                        maskSmoothing = 0f,
-                        isMaskEyedropperActive = false
-                    )
+                    savedDraft?.drawingEditor ?: run {
+                        val existingDraw = if (layer?.type == LayerType.DRAWING) layer else null
+                        val targetLayer = layer ?: activeProject?.layers
+                            ?.filter { !it.isHidden && it.type != LayerType.AUDIO && currentState.playback.currentTimeUs in it.startTimeUs..it.endTimeUs }
+                            ?.maxByOrNull { it.trackIndex }
+                        DrawingEditorState(
+                            activeDrawingLayerId = existingDraw?.id,
+                            draftData = existingDraw?.drawingData ?: DrawingLayerData(),
+                            maskTargetLayerId = targetLayer?.id,
+                            draftLayerEraserMask = targetLayer?.eraserMask ?: EraserMaskData(),
+                            maskBrushOn = true,
+                            maskHardness = 1f,
+                            maskSmoothing = 0f,
+                            isMaskEyedropperActive = false
+                        )
+                    }
                 } else {
                     it.drawingEditor
                 }
@@ -2102,6 +2164,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val label = normalized?.type?.displayName
             showToast(if (label != null) "$label applied" else "Effect removed")
         }
+        savedPanelDrafts.remove(panelDraftKey(OptionPanelType.EFFECT, targetId))
         _uiState.update {
             it.copy(
                 editorMode = EditorMode.NORMAL,
@@ -2130,6 +2193,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val label = normalized?.style?.shortName
             showToast(if (label != null) "$label applied" else "Effect removed")
         }
+        savedPanelDrafts.remove(panelDraftKey(OptionPanelType.EFFECT, targetId))
         _uiState.update {
             it.copy(
                 editorMode = EditorMode.NORMAL,
@@ -2158,6 +2222,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val label = normalized?.type?.shortName
             showToast(if (label != null) "$label applied" else "Effect removed")
         }
+        savedPanelDrafts.remove(panelDraftKey(OptionPanelType.EFFECT, targetId))
         _uiState.update {
             it.copy(
                 editorMode = EditorMode.NORMAL,
@@ -3022,6 +3087,53 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val panel = state.activeOptionPanel
         val layer = state.selectedLayer
+        val keyLayerId = when (panel) {
+            OptionPanelType.SPEED -> state.draftSpeedTargetLayerId ?: layer?.id
+            OptionPanelType.EFFECT -> state.draftEffectTargetLayerId ?: layer?.id
+            OptionPanelType.CANVAS_BACKGROUND -> null
+            OptionPanelType.MASK -> layer?.id ?: state.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }?.id
+            else -> layer?.id
+        }
+
+        if (panel != null) {
+            val key = panelDraftKey(panel, keyLayerId)
+            if (applyChanges) {
+                savedPanelDrafts.remove(key)
+            } else {
+                // Keep unsaved draft settings intact so reopening restores them without resetting!
+                savedPanelDrafts[key] = SavedPanelDraft(
+                    draftTransform = state.draftTransform,
+                    draftShadow = state.draftShadow,
+                    shadowTab = state.shadowTab,
+                    draftFadeIn = state.draftFadeIn,
+                    draftFadeOut = state.draftFadeOut,
+                    draftFilter = state.draftFilter,
+                    draftCrop = state.draftCrop,
+                    draftText = state.draftText,
+                    draftVolume = state.draftVolume,
+                    draftSpeed = state.draftSpeed,
+                    draftKeepPitch = state.draftKeepPitch,
+                    draftPitch = state.draftPitch,
+                    draftSpeedMode = state.draftSpeedMode,
+                    draftAppliedSpeedMode = state.draftAppliedSpeedMode,
+                    draftSpeedCurveCategory = state.draftSpeedCurveCategory,
+                    draftSpeedCurve = state.draftSpeedCurve,
+                    draftSpeedActivePreset = state.draftSpeedActivePreset,
+                    draftSpeedRatePreset = state.draftSpeedRatePreset,
+                    draftSpeedRateCurve = state.draftSpeedRateCurve,
+                    draftTimeRemapPreset = state.draftTimeRemapPreset,
+                    draftTimeRemapCurve = state.draftTimeRemapCurve,
+                    draftSavedSpeedCurves = state.draftSavedSpeedCurves,
+                    draftMask = state.draftMask,
+                    draftCanvasBackground = state.draftCanvasBackground,
+                    draftLayerBackground = state.draftLayerBackground,
+                    draftEffect = state.draftEffect,
+                    draftDepthEffect = state.draftDepthEffect,
+                    draftUnifiedEffect = state.draftUnifiedEffect,
+                    drawingEditor = state.drawingEditor
+                )
+            }
+        }
 
         if (applyChanges && panel != null) {
             when (panel) {

@@ -1,10 +1,6 @@
 package com.example.core.service
 
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.example.core.model.EditorMode
 import com.example.core.model.OptionPanelType
 
@@ -21,13 +17,11 @@ data class WorkspaceFocusLayout(
 )
 
 /**
- * Centralized workspace layout & focus service governing ALL option panels uniformly:
+ * Centralized workspace layout service governing ALL option panels uniformly:
  * 1. Canvas height stays 100% FIXED across Normal Edit mode and Option Panel mode (zero jump/resize).
- * 2. Focused single-layer timeline strip removes the ruler row (`48.dp` clean row with floating
- *    left timecode and floating right keyframe/curve icons).
- * 3. Dragging the top Minus (—) bar DOWN smoothly cross-fades/blends the option panel opacity
- *    out to reveal the Normal Edit screen directly underneath — without resizing the canvas.
- * 4. Releasing before halfway smoothly blends back open; releasing at halfway or further closes.
+ * 2. Normal Edit mode always shows 5 full layer rows cleanly above the compact bottom toolbar.
+ * 3. Option Panel mode shows a clean `48.dp` focused single-layer row (no ruler bar) with
+ *    floating [ ✕  ✓ ] on the left and floating [ ◇+  ∠ ] on the right.
  */
 @Stable
 class WorkspaceFocusService {
@@ -42,31 +36,6 @@ class WorkspaceFocusService {
         const val NORMAL_LOWER_SECTION_HEIGHT_DP =
             CONTROL_BAR_HEIGHT_DP + NORMAL_FIVE_LAYER_VISIBLE_TIMELINE_DP + NORMAL_BOTTOM_TOOLBAR_HEIGHT_DP
         const val MIN_OPEN_PANEL_HEIGHT_DP = 120f
-        const val CLOSE_DOWN_DRAG_HALF_RATIO = 0.50f
-    }
-
-    /**
-     * Live blend-dismiss progress from 0f (option panel fully visible) to 1f (fully faded out).
-     * Never changes canvas or panel dimensions.
-     */
-    var dismissProgress by mutableFloatStateOf(0f)
-        private set
-
-    var isActivelyDismissing by mutableStateOf(false)
-        private set
-
-    private var wasFocusActive: Boolean = false
-    private var dragAccumulatedDownDp: Float = 0f
-    private var activePanelHeightForDismissDp: Float = 280f
-
-    fun syncMode(editorMode: EditorMode, activeOptionPanel: OptionPanelType?) {
-        val isNowActive = editorMode == EditorMode.OPTION_PANEL && activeOptionPanel != null
-        if (isNowActive != wasFocusActive) {
-            dismissProgress = 0f
-            dragAccumulatedDownDp = 0f
-            isActivelyDismissing = false
-        }
-        wasFocusActive = isNowActive
     }
 
     fun computeLayout(
@@ -104,46 +73,5 @@ class WorkspaceFocusService {
             focusedStripHeightDp = FOCUSED_STRIP_HEIGHT_DP,
             panelHeightDp = panelDp
         )
-    }
-
-    fun beginDismissDrag(currentPanelHeightDp: Float) {
-        isActivelyDismissing = true
-        dragAccumulatedDownDp = 0f
-        activePanelHeightForDismissDp = currentPanelHeightDp.coerceAtLeast(MIN_OPEN_PANEL_HEIGHT_DP)
-        dismissProgress = 0f
-    }
-
-    /**
-     * Tracks vertical drag on the Minus (—) bar strictly as an opacity blend (zero resizing).
-     * Reaches full fade (1f) when dragged down by half of the panel height.
-     */
-    fun dragDismissBy(deltaYDp: Float) {
-        if (!isActivelyDismissing) return
-        dragAccumulatedDownDp = (dragAccumulatedDownDp + deltaYDp).coerceAtLeast(0f)
-        val closeDistanceDp = (activePanelHeightForDismissDp * CLOSE_DOWN_DRAG_HALF_RATIO).coerceAtLeast(60f)
-        dismissProgress = (dragAccumulatedDownDp / closeDistanceDp).coerceIn(0f, 1f)
-    }
-
-    /**
-     * Returns true ONLY if the user pulled down at least halfway (or all the way down).
-     * Returns false for light touches/short pulls and restores dismissProgress back to 0f.
-     */
-    fun endDismissDrag(): Boolean {
-        isActivelyDismissing = false
-        val closeDistanceDp = (activePanelHeightForDismissDp * CLOSE_DOWN_DRAG_HALF_RATIO).coerceAtLeast(60f)
-        val shouldClose = dragAccumulatedDownDp >= closeDistanceDp
-        dragAccumulatedDownDp = 0f
-        if (!shouldClose) {
-            dismissProgress = 0f
-        } else {
-            dismissProgress = 1f
-        }
-        return shouldClose
-    }
-
-    fun resetDismissState() {
-        isActivelyDismissing = false
-        dragAccumulatedDownDp = 0f
-        dismissProgress = 0f
     }
 }
