@@ -272,6 +272,109 @@ object KeyframeTimelineService {
         }
         return tracks + (objectId to track.copy(keyframes = updated))
     }
+
+    /**
+     * Shifts every keyframe belonging to [objectId] by [deltaUs] so keyframes remain strictly
+     * welded to the clip whenever it is moved horizontally or dropped onto another position/row.
+     */
+    fun shiftKeyframes(
+        tracks: Map<String, KeyframeTrack>,
+        objectId: String,
+        deltaUs: Long
+    ): Map<String, KeyframeTrack> {
+        if (deltaUs == 0L) return tracks
+        val track = tracks[objectId] ?: return tracks
+        if (track.keyframes.isEmpty()) return tracks
+        val shifted = track.keyframes
+            .map { kf -> kf.copy(timestampUs = (kf.timestampUs + deltaUs).coerceAtLeast(0L)) }
+            .sortedBy { it.timestampUs }
+        return tracks + (objectId to track.copy(keyframes = shifted))
+    }
+
+    /**
+     * Splits an object's keyframe track at [cutUs]:
+     * - Keyframes strictly before [cutUs] stay on [leftObjectId].
+     * - Keyframes strictly after [cutUs] move to [rightObjectId] with fresh unique IDs.
+     * - If a keyframe sits right at [cutUs], it is duplicated onto both corner edges.
+     * - If splitting between two keyframes, an exact interpolated boundary keyframe is generated
+     *   at [cutUs] on the END edge of the left clip AND the START edge of the right clip so both
+     *   halves keep exact continuous animation!
+     */
+    fun splitKeyframesAt(
+        tracks: Map<String, KeyframeTrack>,
+        leftObjectId: String,
+        rightObjectId: String,
+        cutUs: Long,
+        fallbackTransform: TransformState
+    ): Map<String, KeyframeTrack> {
+        val originalTrack = tracks[leftObjectId] ?: return tracks
+        if (originalTrack.keyframes.isEmpty()) return tracks
+
+        val sorted = originalTrack.keyframes.sortedBy { it.timestampUs }
+        val exactAtCut = sorted.firstOrNull { abs(it.timestampUs - cutUs) <= MIN_KEYFRAME_SEPARATION_US }
+        val leftKfs = sorted
+            .filter { it.timestampUs < cutUs - MIN_KEYFRAME_SEPARATION_US }
+            .toMutableList()
+        val rightKfs = sorted
+            .filter { it.timestampUs > cutUs + MIN_KEYFRAME_SEPARATION_US }
+            .map { kf -> kf.copy(id = UUID.randomUUID().toString(), objectId = rightObjectId) }
+            .toMutableList()
+
+        if (exactAtCut != null) {
+            leftKfs.add(
+                exactAtCut.copy(
+                    objectId = leftObjectId,
+                    timestampUs = cutUs
+                )
+            )
+            rightKfs.add(
+                0,
+                exactAtCut.copy(
+                    id = UUID.randomUUID().toString(),
+                    objectId = rightObjectId,
+                    timestampUs = cutUs
+                )
+            )
+        } else if (leftKfs.isNotEmpty() && rightKfs.isNotEmpty()) {
+            // Split right in the middle of an animated segment -> generate corner keyframes on both halves
+            val cutTransform = KeyframeInterpolationService.evaluateTrackAt(
+                track = originalTrack,
+                timestampUs = cutUs,
+                fallbackTransform = fallbackTransform
+            )
+            val prevInterp = leftKfs.last().interpolation
+            leftKfs.add(
+                KeyframeData(
+                    id = UUID.randomUUID().toString(),
+                    objectId = leftObjectId,
+                    timestampUs = cutUs,
+                    transform = cutTransform,
+                    interpolation = InterpolationSettings(),
+                    isAutomatic = true
+                )
+            )
+            rightKfs.add(
+                0,
+                KeyframeData(
+                    id = UUID.randomUUID().toString(),
+                    objectId = rightObjectId,
+                    timestampUs = cutUs,
+                    transform = cutTransform,
+                    interpolation = prevInterp,
+                    isAutomatic = true
+                )
+            )
+        }
+
+        var updated = tracks - leftObjectId - rightObjectId
+        if (leftKfs.isNotEmpty()) {
+            updated = updated + (leftObjectId to KeyframeTrack(leftObjectId, leftKfs.sortedBy { it.timestampUs }))
+        }
+        if (rightKfs.isNotEmpty()) {
+            updated = updated + (rightObjectId to KeyframeTrack(rightObjectId, rightKfs.sortedBy { it.timestampUs }))
+        }
+        return updated
+    }
 }
 
 /**

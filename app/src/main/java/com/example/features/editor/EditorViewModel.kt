@@ -873,6 +873,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun splitSelectedLayerAtPlayhead() {
         val state = _uiState.value
+        val project = state.activeProject ?: return
         val layer = state.selectedLayer ?: return
         val cutUs = state.playback.currentTimeUs
         if (cutUs <= layer.startTimeUs + 150_000L || cutUs >= layer.endTimeUs - 150_000L) {
@@ -881,23 +882,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         val leftDuration = cutUs - layer.startTimeUs
         val rightDuration = layer.endTimeUs - cutUs
+        val cutTransform = KeyframeInterpolationService.evaluateTrackAt(
+            track = project.keyframeTracks[layer.id],
+            timestampUs = cutUs,
+            fallbackTransform = layer.baseTransform
+        )
         val left = layer.copy(durationUs = leftDuration)
         val right = layer.copy(
             id = UUID.randomUUID().toString(),
             name = "${layer.name} (2)",
             startTimeUs = cutUs,
             durationUs = rightDuration,
+            trackIndex = layer.trackIndex,
+            baseTransform = cutTransform,
             isBaseLayer = false
         )
         updateActiveProject(pushUndo = true) { p ->
             // Keep BOTH split halves side-by-side on the EXACT same track row (never jump up/down).
-            val sameRowRight = right.copy(trackIndex = layer.trackIndex)
             val nextLayers = p.layers.flatMap {
-                if (it.id == layer.id) listOf(left, sameRowRight) else listOf(it)
+                if (it.id == layer.id) listOf(left, right) else listOf(it)
             }
-            p.copy(layers = nextLayers)
+            // Split object-bound keyframes cleanly and generate corner keyframes at cutUs when inside a segment.
+            val nextTracks = KeyframeTimelineService.splitKeyframesAt(
+                tracks = p.keyframeTracks,
+                leftObjectId = layer.id,
+                rightObjectId = right.id,
+                cutUs = cutUs,
+                fallbackTransform = layer.baseTransform
+            )
+            p.copy(layers = nextLayers, keyframeTracks = nextTracks)
         }
         selectLayer(right.id)
+        _uiState.value.activeProject?.let { syncLiveTransformsAt(it, cutUs) }
         showToast("Layer split")
     }
 
@@ -918,16 +934,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setLayerStartTime(layerId: String, newStartTimeUs: Long) {
         val current = _uiState.value.activeProject ?: return
+        val target = current.layers.firstOrNull { it.id == layerId } ?: return
+        if (target.isLocked) return
         val clamped = newStartTimeUs.coerceAtLeast(0L)
+        val deltaUs = clamped - target.startTimeUs
+        val nextTracks = KeyframeTimelineService.shiftKeyframes(current.keyframeTracks, layerId, deltaUs)
         val updated = current.copy(
             layers = current.layers.map { l ->
-                if (l.id == layerId && !l.isLocked) {
-                    l.copy(startTimeUs = clamped)
-                } else l
+                if (l.id == layerId) l.copy(startTimeUs = clamped) else l
             },
+            keyframeTracks = nextTracks,
             modifiedAtMillis = System.currentTimeMillis()
         )
         replaceProject(updated)
+        syncLiveTransformsAt(updated, _uiState.value.playback.currentTimeUs)
     }
 
     fun setLayerRange(layerId: String, newStartTimeUs: Long, newDurationUs: Long) {
@@ -967,7 +987,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dropLayerAt(layerId: String, targetListIndex: Int, newStartTimeUs: Long) {
         val current = _uiState.value.activeProject ?: return
+        val targetLayer = current.layers.firstOrNull { it.id == layerId } ?: return
         val clampedStart = newStartTimeUs.coerceAtLeast(0L)
+        val deltaUs = clampedStart - targetLayer.startTimeUs
         val ordered = current.layers.sortedByDescending { it.trackIndex }.toMutableList()
         val idx = ordered.indexOfFirst { it.id == layerId }
         if (idx == -1) return
@@ -977,12 +999,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val reindexed = ordered.mapIndexed { pos, layer ->
             layer.copy(trackIndex = ordered.lastIndex - pos)
         }
-        replaceProject(
-            current.copy(
-                layers = reindexed,
-                modifiedAtMillis = System.currentTimeMillis()
-            )
+        val nextTracks = KeyframeTimelineService.shiftKeyframes(current.keyframeTracks, layerId, deltaUs)
+        val updated = current.copy(
+            layers = reindexed,
+            keyframeTracks = nextTracks,
+            modifiedAtMillis = System.currentTimeMillis()
         )
+        replaceProject(updated)
+        syncLiveTransformsAt(updated, _uiState.value.playback.currentTimeUs)
     }
 
     /**
@@ -1058,15 +1082,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
+        // Shift object-bound keyframes by the exact final horizontal placement delta
+        val placedLayer = updatedLayers.firstOrNull { it.id == layerId }
+        val deltaUs = if (placedLayer != null) placedLayer.startTimeUs - targetLayer.startTimeUs else 0L
+        val nextTracks = KeyframeTimelineService.shiftKeyframes(current.keyframeTracks, layerId, deltaUs)
+
         @Suppress("UNUSED_VARIABLE")
         val _unused = removedOrigRow
 
-        replaceProject(
-            current.copy(
-                layers = updatedLayers,
-                modifiedAtMillis = System.currentTimeMillis()
-            )
+        val updated = current.copy(
+            layers = updatedLayers,
+            keyframeTracks = nextTracks,
+            modifiedAtMillis = System.currentTimeMillis()
         )
+        replaceProject(updated)
+        syncLiveTransformsAt(updated, _uiState.value.playback.currentTimeUs)
     }
 
     private fun resolveNonOverlappingStartUs(
