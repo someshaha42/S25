@@ -23,7 +23,9 @@ import kotlin.math.min
  * - Audio Channels: Stereo (2 Channels: L/R)
  * - Sample Rate: 44,100 Hz (44 kHz)
  * - Audio Bitrate: 96 kbps
- * - Processor hardware-only audio encoder and decoder (software codecs disabled)
+ * - Hardware-first audio encoding (with Android system fallback + lock after first input)
+ * - Smart audio decoding: hardware decoder first, automatic software decoder bridge when a codec
+ *   lacks hardware decode support (e.g., FLAC, Vorbis, Opus), feeding PCM into the AAC encoder
  * - Preserves exact stereo separation and original loudness (1.0x gain).
  *
  * Unlike loading the full timeline into a massive FloatArray (~317 MB for 15 min @ 44.1 kHz Stereo),

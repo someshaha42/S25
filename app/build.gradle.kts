@@ -89,6 +89,10 @@ dependencies {
     implementation(libs.coil.video)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.effect)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.transformer)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)

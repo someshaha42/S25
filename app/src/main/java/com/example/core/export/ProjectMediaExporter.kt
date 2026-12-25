@@ -332,20 +332,111 @@ object ProjectMediaExporter {
                 }
             }
 
-            onProgress(
-                ExportProgressUpdate(
-                    progress = 0.03f,
-                    stageLabel = "Preparing hardware encoder...",
-                    detailLabel = specSummary,
-                    currentFrame = 0,
-                    totalFrames = totalFrames
-                )
-            )
+            // Pre-export MediaCodecList check: inspect video and audio input codecs independently
+            // so unsupported codecs automatically route through the smart software->hardware bridge.
+            val codecAudit = InputCodecSupportChecker.auditLayers(context, effectiveProject.layers)
 
             val audioSources = collectAudioLayers(context, effectiveProject)
             val hasAudio = audioSources.isNotEmpty()
             val videoProgressWeight = if (hasAudio) 0.86f else 0.94f
             val videoTarget = if (hasAudio) tempVideoOnly else tempFinalFile
+
+            // FAST PATH 2A: Native Jetpack Media3 Transformer (Single-pass video + inline audio, or video-only when no audio)
+            val media3VideoLayer = Media3TransformerExporter.findEligibleVideoLayer(effectiveProject)
+            val media3HandleAudioInline = media3VideoLayer != null && Media3TransformerExporter.canHandleAudioInline(
+                videoLayer = media3VideoLayer,
+                hasExternalAudioLayers = audioSources.any { it.layer.id != media3VideoLayer.id },
+                videoLayerHasAudioTrack = audioSources.any { it.layer.id == media3VideoLayer.id }
+            )
+            if (media3VideoLayer != null && (media3HandleAudioInline || !hasAudio)) {
+                val outcome = Media3TransformerExporter.exportVideo(
+                    context = context,
+                    videoLayer = media3VideoLayer,
+                    handleAudioInline = media3HandleAudioInline,
+                    removeAudio = !media3HandleAudioInline,
+                    outputFile = tempFinalFile,
+                    outW = outW,
+                    outH = outH,
+                    fps = fps,
+                    bitrateBps = bitrateBps,
+                    totalFrames = totalFrames,
+                    progressWeight = 0.94f,
+                    specSummary = specSummary,
+                    codecAudit = codecAudit,
+                    onProgress = onProgress
+                )
+                if (outcome is Media3ExportOutcome.Success) {
+                    currentCoroutineContext().ensureActive()
+                    val fileName = tempFinalFile.name
+                    onProgress(
+                        ExportProgressUpdate(
+                            progress = 0.96f,
+                            stageLabel = "Saving to Gallery...",
+                            detailLabel = "Movies/$GALLERY_ALBUM",
+                            currentFrame = totalFrames,
+                            totalFrames = totalFrames
+                        )
+                    )
+                    val uri = saveFileToMediaStore(
+                        context = context,
+                        sourceFile = tempFinalFile,
+                        displayName = fileName,
+                        mimeType = "video/mp4",
+                        relativeFolder = Environment.DIRECTORY_MOVIES + "/$GALLERY_ALBUM",
+                        mediaType = MediaStoreType.VIDEO
+                    )
+                    val sizeBytes = tempFinalFile.length().coerceAtLeast(1L)
+                    val durationText = formatDuration(durationUs)
+                    ExportCacheStore.saveExportMetadata(
+                        context = context,
+                        projectId = project.id,
+                        fingerprint = exportFingerprint,
+                        uri = uri,
+                        displayName = fileName,
+                        galleryFolder = "Movies/$GALLERY_ALBUM",
+                        specSummary = specSummary,
+                        sizeBytes = sizeBytes,
+                        durationLabel = durationText,
+                        mimeType = "video/mp4"
+                    )
+                    thumbnail = fallbackPreviewBitmap?.let { createThumbnail(it, 720) }
+                    onProgress(
+                        ExportProgressUpdate(
+                            progress = 1f,
+                            stageLabel = "Saved to Gallery!",
+                            detailLabel = fileName,
+                            currentFrame = totalFrames,
+                            totalFrames = totalFrames
+                        )
+                    )
+                    return@withContext ExportOutputResult(
+                        uri = uri,
+                        displayName = fileName,
+                        galleryFolder = "Movies/$GALLERY_ALBUM",
+                        specSummary = specSummary,
+                        sizeBytes = sizeBytes,
+                        sizeMb = sizeBytes / (1024f * 1024f),
+                        mimeType = "video/mp4",
+                        durationLabel = durationText,
+                        previewBitmap = thumbnail
+                    )
+                }
+                tempFinalFile.delete()
+            }
+
+            onProgress(
+                ExportProgressUpdate(
+                    progress = 0.03f,
+                    stageLabel = if (codecAudit.hasSoftwareDecodeFallback) {
+                        "Preparing software->hardware bridge..."
+                    } else {
+                        "Preparing hardware encoder..."
+                    },
+                    detailLabel = "${codecAudit.summaryLabel()} · $specSummary",
+                    currentFrame = 0,
+                    totalFrames = totalFrames
+                )
+            )
 
             val renderer = ProjectFrameRenderer(
                 context = context,
@@ -406,7 +497,7 @@ object ProjectMediaExporter {
                             }
                             tempAudioFile.exists() && tempAudioFile.length() > 0L
                         }.getOrElse { err ->
-                            if (err is kotlinx.coroutines.CancellationException || err is HardwareAudioCodecUnavailableException) {
+                            if (err is kotlinx.coroutines.CancellationException) {
                                 throw err
                             }
                             false
@@ -415,9 +506,34 @@ object ProjectMediaExporter {
                 } else null
 
                 try {
-                    // FAST PATH 2: Hardware MediaCodec Decoder -> SurfaceTexture -> EGL/GLES20 -> Hardware H.264 Encoder
-                    val glVideoLayer = renderer.findSingleFastGlVideoLayer()
+                    // FAST PATH 2B: Media3 GPU video-only in parallel when external/adjusted audio is mixed
                     var usedFastGl = false
+                    if (media3VideoLayer != null && hasAudio && !media3HandleAudioInline) {
+                        val m3Outcome = Media3TransformerExporter.exportVideo(
+                            context = context,
+                            videoLayer = media3VideoLayer,
+                            handleAudioInline = false,
+                            removeAudio = true,
+                            outputFile = videoTarget,
+                            outW = outW,
+                            outH = outH,
+                            fps = fps,
+                            bitrateBps = bitrateBps,
+                            totalFrames = totalFrames,
+                            progressWeight = videoProgressWeight,
+                            specSummary = specSummary,
+                            codecAudit = codecAudit,
+                            onProgress = onProgress
+                        )
+                        usedFastGl = m3Outcome is Media3ExportOutcome.Success &&
+                            videoTarget.exists() && videoTarget.length() > 0L
+                        if (!usedFastGl) {
+                            videoTarget.delete()
+                        }
+                    }
+
+                    // FAST PATH 3: Hardware MediaCodec Decoder -> SurfaceTexture -> EGL/GLES20 -> Hardware H.264 Encoder
+                    val glVideoLayer = if (!usedFastGl) renderer.findSingleFastGlVideoLayer() else null
                     if (glVideoLayer != null) {
                         val (bgBitmap, bgColor) = renderer.prepareBackgroundForGl()
                         val overlayBitmap = renderer.prepareStaticOverlayForGl(glVideoLayer.id)
