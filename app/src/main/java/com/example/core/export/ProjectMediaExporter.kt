@@ -654,10 +654,11 @@ object ProjectMediaExporter {
         var encoderLocked = false
         val muxerSession = SingleTrackMuxerSession(outputFile)
         val bufferInfo = MediaCodec.BufferInfo()
-        val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val frameCanvas = Canvas(frameBitmap)
         val isStaticScene = renderer.isCompletelyStaticScene()
+        val frameBitmap = if (isStaticScene) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) else null
+        val frameCanvas = frameBitmap?.let { Canvas(it) }
         var renderedStaticOnce = false
+        var useHardwareCanvas = renderer.supportsHardwareCanvas && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         val startMs = System.currentTimeMillis()
         var lastEmitMs = 0L
 
@@ -665,15 +666,27 @@ object ProjectMediaExporter {
             for (i in 0 until effectiveTotalFrames) {
                 currentCoroutineContext().ensureActive()
                 val timeUs = i * effectiveFrameDurUs
-                if (!isStaticScene || !renderedStaticOnce) {
+                if (isStaticScene && !renderedStaticOnce && frameCanvas != null) {
                     renderer.renderFrameAt(frameCanvas, timeUs)
                     renderedStaticOnce = true
                 }
 
-                val surfaceCanvas = inputSurface.lockCanvas(null)
-                    ?: throw IllegalStateException("Input surface lockCanvas returned null")
+                val surfaceCanvas = if (useHardwareCanvas) {
+                    try {
+                        inputSurface.lockHardwareCanvas()
+                    } catch (_: Exception) {
+                        useHardwareCanvas = false
+                        inputSurface.lockCanvas(null)
+                    }
+                } else {
+                    inputSurface.lockCanvas(null)
+                } ?: throw IllegalStateException("Input surface lockCanvas returned null")
                 try {
-                    surfaceCanvas.drawBitmap(frameBitmap, 0f, 0f, null)
+                    if (isStaticScene && frameBitmap != null) {
+                        surfaceCanvas.drawBitmap(frameBitmap, 0f, 0f, null)
+                    } else {
+                        renderer.renderFrameAt(surfaceCanvas, timeUs)
+                    }
                 } finally {
                     inputSurface.unlockCanvasAndPost(surfaceCanvas)
                 }
@@ -708,7 +721,7 @@ object ProjectMediaExporter {
                 throw IllegalStateException("Surface video encoder produced no frames.")
             }
         } finally {
-            if (!frameBitmap.isRecycled) frameBitmap.recycle()
+            if (frameBitmap != null && !frameBitmap.isRecycled) frameBitmap.recycle()
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
             runCatching { inputSurface.release() }
@@ -760,6 +773,10 @@ object ProjectMediaExporter {
         val frameCanvas = Canvas(frameBitmap)
         val argb = IntArray(width * height)
         val yuvBytes = if (isFlexible) ByteArray(0) else ByteArray(width * height * 3 / 2)
+        val yRowScratch = if (isFlexible) ByteArray(width) else ByteArray(0)
+        val uRowScratch = if (isFlexible) ByteArray((width + 1) / 2) else ByteArray(0)
+        val vRowScratch = if (isFlexible) ByteArray((width + 1) / 2) else ByteArray(0)
+        val uvInterleavedScratch = if (isFlexible) ByteArray(width + 2) else ByteArray(0)
         val isStaticScene = renderer.isCompletelyStaticScene()
         var renderedStaticOnce = false
         val startMs = System.currentTimeMillis()
@@ -789,7 +806,16 @@ object ProjectMediaExporter {
                     if (isFlexible) {
                         val img = runCatching { encoder.getInputImage(inIndex) }.getOrNull()
                         if (img != null) {
-                            fillImageFromArgb(argb, width, height, img)
+                            fillImageFromArgb(
+                                argb = argb,
+                                width = width,
+                                height = height,
+                                image = img,
+                                yRowScratch = yRowScratch,
+                                uRowScratch = uRowScratch,
+                                vRowScratch = vRowScratch,
+                                uvInterleavedScratch = uvInterleavedScratch
+                            )
                             encoder.queueInputBuffer(inIndex, 0, width * height * 3 / 2, timeUs, 0)
                             if (!encoderLocked) {
                                 encoderSession.lockVideoEncoder(startedEncoder)
@@ -929,7 +955,11 @@ object ProjectMediaExporter {
         argb: IntArray,
         width: Int,
         height: Int,
-        image: android.media.Image
+        image: android.media.Image,
+        yRowScratch: ByteArray,
+        uRowScratch: ByteArray,
+        vRowScratch: ByteArray,
+        uvInterleavedScratch: ByteArray
     ) {
         val yPlane = image.planes[0]
         val uPlane = image.planes[1]
@@ -943,31 +973,139 @@ object ProjectMediaExporter {
         val uPixelStride = uPlane.pixelStride
         val vRowStride = vPlane.rowStride
         val vPixelStride = vPlane.pixelStride
+        val yLimit = yBuf.limit()
+        val uLimit = uBuf.limit()
+        val vLimit = vBuf.limit()
 
-        for (j in 0 until height) {
-            val rowOff = j * width
-            val yRowBase = j * yRowStride
-            val uvRow = j ushr 1
-            val uRowBase = uvRow * uRowStride
-            val vRowBase = uvRow * vRowStride
-            for (i in 0 until width) {
-                val c = argb[rowOff + i]
-                val r = (c shr 16) and 0xFF
-                val g = (c shr 8) and 0xFF
-                val b = c and 0xFF
-                // ITU-R BT.709 (SDR) Limited Range: Y in [16..235], U/V in [16..240]
-                val y = (((47 * r + 157 * g + 16 * b + 128) shr 8) + 16).coerceIn(16, 235)
-                val yPos = yRowBase + i * yPixelStride
-                if (yPos < yBuf.limit()) yBuf.put(yPos, y.toByte())
-                if ((j and 1) == 0 && (i and 1) == 0) {
-                    val uvCol = i ushr 1
-                    val u = (((-26 * r - 86 * g + 112 * b + 128) shr 8) + 128).coerceIn(16, 240)
-                    val v = (((112 * r - 102 * g - 10 * b + 128) shr 8) + 128).coerceIn(16, 240)
-                    val uPos = uRowBase + uvCol * uPixelStride
-                    val vPos = vRowBase + uvCol * vPixelStride
-                    if (uPos < uBuf.limit()) uBuf.put(uPos, u.toByte())
-                    if (vPos < vBuf.limit()) vBuf.put(vPos, v.toByte())
+        if (yPixelStride == 1) {
+            // Fast bulk row writes for Y plane (eliminates per-pixel ByteBuffer.put JNI overhead)
+            for (j in 0 until height) {
+                val rowOff = j * width
+                for (i in 0 until width) {
+                    val c = argb[rowOff + i]
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    yRowScratch[i] = ((((47 * r + 157 * g + 16 * b + 128) shr 8) + 16).coerceIn(16, 235)).toByte()
                 }
+                val yPos = j * yRowStride
+                val writeLen = min(width, (yLimit - yPos).coerceAtLeast(0))
+                if (writeLen > 0) {
+                    yBuf.position(yPos)
+                    yBuf.put(yRowScratch, 0, writeLen)
+                }
+            }
+        } else {
+            for (j in 0 until height) {
+                val rowOff = j * width
+                val yRowBase = j * yRowStride
+                for (i in 0 until width) {
+                    val c = argb[rowOff + i]
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    val yPos = yRowBase + i * yPixelStride
+                    if (yPos < yLimit) {
+                        yBuf.put(yPos, ((((47 * r + 157 * g + 16 * b + 128) shr 8) + 16).coerceIn(16, 235)).toByte())
+                    }
+                }
+            }
+        }
+
+        val halfW = (width + 1) ushr 1
+        if (uPixelStride == 1 && vPixelStride == 1) {
+            var j = 0
+            while (j < height) {
+                val rowOff = j * width
+                val uvRow = j ushr 1
+                var uIdx = 0
+                var i = 0
+                while (i < width) {
+                    val c = argb[rowOff + i]
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    uRowScratch[uIdx] = ((((-26 * r - 86 * g + 112 * b + 128) shr 8) + 128).coerceIn(16, 240)).toByte()
+                    vRowScratch[uIdx] = ((((112 * r - 102 * g - 10 * b + 128) shr 8) + 128).coerceIn(16, 240)).toByte()
+                    uIdx++
+                    i += 2
+                }
+                val uPos = uvRow * uRowStride
+                val uLen = min(halfW, (uLimit - uPos).coerceAtLeast(0))
+                if (uLen > 0) {
+                    uBuf.position(uPos)
+                    uBuf.put(uRowScratch, 0, uLen)
+                }
+                val vPos = uvRow * vRowStride
+                val vLen = min(halfW, (vLimit - vPos).coerceAtLeast(0))
+                if (vLen > 0) {
+                    vBuf.position(vPos)
+                    vBuf.put(vRowScratch, 0, vLen)
+                }
+                j += 2
+            }
+        } else {
+            val isInterleaved = uPixelStride == 2 && vPixelStride == 2
+            var j = 0
+            while (j < height) {
+                val rowOff = j * width
+                val uvRow = j ushr 1
+                val uRowBase = uvRow * uRowStride
+                val vRowBase = uvRow * vRowStride
+                if (isInterleaved) {
+                    val uSpan = min((halfW - 1) * 2 + 1, (uLimit - uRowBase).coerceAtLeast(0))
+                    val vSpan = min((halfW - 1) * 2 + 1, (vLimit - vRowBase).coerceAtLeast(0))
+                    if (uSpan > 0 && vSpan > 0) {
+                        uBuf.position(uRowBase)
+                        uBuf.get(uvInterleavedScratch, 0, uSpan)
+                        var i = 0
+                        var outOff = 0
+                        while (i < width && outOff < uSpan) {
+                            val c = argb[rowOff + i]
+                            val r = (c shr 16) and 0xFF
+                            val g = (c shr 8) and 0xFF
+                            val b = c and 0xFF
+                            uvInterleavedScratch[outOff] =
+                                (((-26 * r - 86 * g + 112 * b + 128) shr 8) + 128).coerceIn(16, 240).toByte()
+                            i += 2
+                            outOff += 2
+                        }
+                        uBuf.position(uRowBase)
+                        uBuf.put(uvInterleavedScratch, 0, uSpan)
+
+                        vBuf.position(vRowBase)
+                        vBuf.get(uvInterleavedScratch, 0, vSpan)
+                        i = 0
+                        outOff = 0
+                        while (i < width && outOff < vSpan) {
+                            val c = argb[rowOff + i]
+                            val r = (c shr 16) and 0xFF
+                            val g = (c shr 8) and 0xFF
+                            val b = c and 0xFF
+                            uvInterleavedScratch[outOff] =
+                                (((112 * r - 102 * g - 10 * b + 128) shr 8) + 128).coerceIn(16, 240).toByte()
+                            i += 2
+                            outOff += 2
+                        }
+                        vBuf.position(vRowBase)
+                        vBuf.put(uvInterleavedScratch, 0, vSpan)
+                    }
+                } else {
+                    var i = 0
+                    while (i < width) {
+                        val c = argb[rowOff + i]
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        val uvCol = i ushr 1
+                        val uPos = uRowBase + uvCol * uPixelStride
+                        val vPos = vRowBase + uvCol * vPixelStride
+                        if (uPos < uLimit) uBuf.put(uPos, (((-26 * r - 86 * g + 112 * b + 128) shr 8) + 128).coerceIn(16, 240).toByte())
+                        if (vPos < vLimit) vBuf.put(vPos, (((112 * r - 102 * g - 10 * b + 128) shr 8) + 128).coerceIn(16, 240).toByte())
+                        i += 2
+                    }
+                }
+                j += 2
             }
         }
     }
@@ -980,32 +1118,59 @@ object ProjectMediaExporter {
         semiPlanar: Boolean
     ) {
         val frameSize = width * height
-        var yIndex = 0
+        var yIndex0 = 0
         var uIndex = frameSize
         var vIndex = frameSize + frameSize / 4
         var uvIndex = frameSize
-        var index = 0
-        for (j in 0 until height) {
-            for (i in 0 until width) {
-                val c = argb[index++]
-                val r = (c shr 16) and 0xFF
-                val g = (c shr 8) and 0xFF
-                val b = c and 0xFF
-                // ITU-R BT.709 (SDR) Limited Range: Y in [16..235], U/V in [16..240]
-                val y = (((47 * r + 157 * g + 16 * b + 128) shr 8) + 16).coerceIn(16, 235)
-                yuv[yIndex++] = y.toByte()
-                if (j % 2 == 0 && i % 2 == 0) {
-                    val u = (((-26 * r - 86 * g + 112 * b + 128) shr 8) + 128).coerceIn(16, 240)
-                    val v = (((112 * r - 102 * g - 10 * b + 128) shr 8) + 128).coerceIn(16, 240)
-                    if (semiPlanar) {
-                        yuv[uvIndex++] = u.toByte()
-                        yuv[uvIndex++] = v.toByte()
-                    } else {
-                        yuv[uIndex++] = u.toByte()
-                        yuv[vIndex++] = v.toByte()
+        var j = 0
+        while (j < height) {
+            val row0 = j * width
+            val hasNextRow = j + 1 < height
+            var yIndex1 = yIndex0 + width
+            val row1 = row0 + width
+            var i = 0
+            while (i < width) {
+                val c00 = argb[row0 + i]
+                val r00 = (c00 shr 16) and 0xFF
+                val g00 = (c00 shr 8) and 0xFF
+                val b00 = c00 and 0xFF
+                yuv[yIndex0++] = ((((47 * r00 + 157 * g00 + 16 * b00 + 128) shr 8) + 16).coerceIn(16, 235)).toByte()
+
+                val u = (((-26 * r00 - 86 * g00 + 112 * b00 + 128) shr 8) + 128).coerceIn(16, 240).toByte()
+                val v = (((112 * r00 - 102 * g00 - 10 * b00 + 128) shr 8) + 128).coerceIn(16, 240).toByte()
+                if (semiPlanar) {
+                    yuv[uvIndex++] = u
+                    yuv[uvIndex++] = v
+                } else {
+                    yuv[uIndex++] = u
+                    yuv[vIndex++] = v
+                }
+
+                if (i + 1 < width) {
+                    val c01 = argb[row0 + i + 1]
+                    val r01 = (c01 shr 16) and 0xFF
+                    val g01 = (c01 shr 8) and 0xFF
+                    val b01 = c01 and 0xFF
+                    yuv[yIndex0++] = ((((47 * r01 + 157 * g01 + 16 * b01 + 128) shr 8) + 16).coerceIn(16, 235)).toByte()
+                }
+                if (hasNextRow) {
+                    val c10 = argb[row1 + i]
+                    val r10 = (c10 shr 16) and 0xFF
+                    val g10 = (c10 shr 8) and 0xFF
+                    val b10 = c10 and 0xFF
+                    yuv[yIndex1++] = ((((47 * r10 + 157 * g10 + 16 * b10 + 128) shr 8) + 16).coerceIn(16, 235)).toByte()
+                    if (i + 1 < width) {
+                        val c11 = argb[row1 + i + 1]
+                        val r11 = (c11 shr 16) and 0xFF
+                        val g11 = (c11 shr 8) and 0xFF
+                        val b11 = c11 and 0xFF
+                        yuv[yIndex1++] = ((((47 * r11 + 157 * g11 + 16 * b11 + 128) shr 8) + 16).coerceIn(16, 235)).toByte()
                     }
                 }
+                i += 2
             }
+            yIndex0 = if (hasNextRow) yIndex1 else yIndex0
+            j += 2
         }
     }
 
@@ -1385,13 +1550,27 @@ private class ProjectFrameRenderer(
 ) {
     private val bitmapCache = HashMap<String, Bitmap>()
     private val videoReaders = HashMap<String, SequentialVideoFrameReader>()
+    private val colorFilterCache = HashMap<String, ColorMatrixColorFilter?>()
+    private val shadowPaintCache = HashMap<String, Paint>()
+    private val effectBitmapCache = HashMap<String, Bitmap>()
+    private val effectOwnedBitmaps = mutableListOf<Bitmap>()
+    private val textBitmapCache = HashMap<String, Bitmap>()
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val fallbackFillPaint = Paint()
+    private val reusableBgRect = Rect(0, 0, outW, outH)
+    private val reusableDstRect = RectF()
     private val densityScale = (outW.toFloat() / previewFrameW.toFloat()).coerceIn(0.25f, 8f)
     private val appDensity = context.resources.displayMetrics.density.coerceAtLeast(1f)
     private val cachedBgRefBitmap: Bitmap?
     private var cachedBlurBitmap: Bitmap? = null
     private val projectAspectRatio = project.resolvedAspectRatio()
+    private val orderedVisualLayers: List<EditorLayer> = project.layers
+        .filter { !it.isHidden && it.type != LayerType.AUDIO }
+        .sortedBy { it.trackIndex }
+    private val hasShapeMaskByLayer = HashMap<String, Boolean>(orderedVisualLayers.size)
+    private val hasBrushEraseByLayer = HashMap<String, Boolean>(orderedVisualLayers.size)
+    val supportsHardwareCanvas: Boolean
 
     init {
         val refLayer = findCanvasReferenceLayer(project.layers)
@@ -1400,6 +1579,59 @@ private class ProjectFrameRenderer(
         if (bg.mode == CanvasBackgroundMode.BLUR && cachedBgRefBitmap != null) {
             cachedBlurBitmap = createBlurredBackground(cachedBgRefBitmap, outW, outH, bg.blurIntensity)
         }
+        var anyComplexOverlay = false
+        for (layer in orderedVisualLayers) {
+            colorFilterCache[layer.id] = buildAndroidColorFilter(layer.filter)
+            val hasMask = layer.mask.hasActiveMasks()
+            val hasErase = LayerEraserMaskRenderer.hasBrushStrokes(layer.eraserMask, null)
+            hasShapeMaskByLayer[layer.id] = hasMask
+            hasBrushEraseByLayer[layer.id] = hasErase
+
+            val sh = layer.shadowEffects.shadow
+            val hasShadow = sh.enabled && sh.alpha > 0.005f && sh.placement != EffectPlacement.INSIDE
+            if (hasShadow) {
+                shadowPaintCache[layer.id] = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    val base = sh.colorArgb.toInt()
+                    val a = (sh.alpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                    color = Color.argb(a, Color.red(base), Color.green(base), Color.blue(base))
+                    style = Paint.Style.FILL
+                    val blurPx = sh.size * 0.55f * appDensity * densityScale
+                    if (blurPx > 0.5f) {
+                        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+                    }
+                }
+            }
+            if (hasMask || hasErase || hasShadow) {
+                anyComplexOverlay = true
+            }
+            // Pre-resolve cached effect bitmaps once instead of rebuilding cache keys every frame
+            val savedUnified = layer.unifiedEffect?.takeIf { it.isActive && it.type != null }
+            val savedDepth = layer.depthEffect?.takeIf { it.isActive && it.type != null }
+            val savedEmboss = layer.embossEffect?.takeIf { it.isActive && it.style != null }
+            if (savedUnified != null || savedDepth != null || savedEmboss != null) {
+                val keys = when {
+                    savedUnified != null ->
+                        EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "FINAL", projectAspectRatio) to
+                            EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "PREVIEW", projectAspectRatio)
+                    savedDepth != null ->
+                        EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "FINAL", projectAspectRatio) to
+                            EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "PREVIEW", projectAspectRatio)
+                    else ->
+                        EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss!!, "FINAL", projectAspectRatio) to
+                            EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss, "PREVIEW", projectAspectRatio)
+                }
+                val cached = EmbossLayerSourceLoader.getBestCachedRender(keys.first, keys.second)?.first?.bitmap
+                if (cached != null && !cached.isRecycled) {
+                    val safe = ensureSoftwareBitmap(cached)
+                    if (safe !== cached) effectOwnedBitmaps.add(safe)
+                    effectBitmapCache[layer.id] = safe
+                }
+            }
+            if (layer.type == LayerType.TEXT && !effectBitmapCache.containsKey(layer.id)) {
+                renderTextLayerToBitmap(layer)?.let { textBitmapCache[layer.id] = it }
+            }
+        }
+        supportsHardwareCanvas = !anyComplexOverlay
     }
 
     fun isCompletelyStaticScene(): Boolean {
@@ -1474,7 +1706,7 @@ private class ProjectFrameRenderer(
             CanvasExportBackground.BLUR -> {
                 val blurred = cachedBlurBitmap
                 if (blurred != null && !blurred.isRecycled) {
-                    canvas.drawBitmap(blurred, null, Rect(0, 0, outW, outH), bgPaint)
+                    canvas.drawBitmap(blurred, null, reusableBgRect, bgPaint)
                 } else {
                     canvas.drawColor(bg.colorArgb.toInt())
                 }
@@ -1490,23 +1722,23 @@ private class ProjectFrameRenderer(
             }
         }
 
-        // 2. Visible layers in ascending track order
-        val visibleLayers = project.layers
-            .filter { !it.isHidden && it.type != LayerType.AUDIO && timeUs in it.startTimeUs..it.endTimeUs }
-            .sortedBy { it.trackIndex }
-
-        if (visibleLayers.isEmpty() && fallbackPreviewBitmap != null && !fallbackPreviewBitmap.isRecycled) {
-            val safeFallback = ensureSoftwareBitmap(fallbackPreviewBitmap)
-            canvas.drawBitmap(safeFallback, null, Rect(0, 0, outW, outH), bgPaint)
-            if (safeFallback !== fallbackPreviewBitmap && !safeFallback.isRecycled) safeFallback.recycle()
-            return
-        }
-
+        // 2. Visible layers in pre-sorted ascending track order (zero per-frame list allocations)
+        var drewAnyLayer = false
         val scaleXFromPreview = outW.toFloat() / previewFrameW.toFloat()
         val scaleYFromPreview = outH.toFloat() / previewFrameH.toFloat()
 
-        for (layer in visibleLayers) {
-            drawSingleLayer(canvas, layer, timeUs, scaleXFromPreview, scaleYFromPreview)
+        for (i in orderedVisualLayers.indices) {
+            val layer = orderedVisualLayers[i]
+            if (timeUs in layer.startTimeUs..layer.endTimeUs) {
+                drewAnyLayer = true
+                drawSingleLayer(canvas, layer, timeUs, scaleXFromPreview, scaleYFromPreview)
+            }
+        }
+
+        if (!drewAnyLayer && fallbackPreviewBitmap != null && !fallbackPreviewBitmap.isRecycled) {
+            val safeFallback = ensureSoftwareBitmap(fallbackPreviewBitmap)
+            canvas.drawBitmap(safeFallback, null, reusableBgRect, bgPaint)
+            if (safeFallback !== fallbackPreviewBitmap && !safeFallback.isRecycled) safeFallback.recycle()
         }
     }
 
@@ -1550,34 +1782,20 @@ private class ProjectFrameRenderer(
         canvas.translate(-cx, -cy)
 
         val alpha = (transform.opacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-        val colorFilter = buildAndroidColorFilter(layer.filter)
         layerPaint.alpha = alpha
-        layerPaint.colorFilter = colorFilter
+        layerPaint.colorFilter = colorFilterCache[layer.id]
 
-        // Outside/center shadow
-        val sh = layer.shadowEffects.shadow
-        if (sh.enabled && sh.alpha > 0.005f && sh.placement != EffectPlacement.INSIDE) {
-            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                val base = sh.colorArgb.toInt()
-                val a = (sh.alpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-                color = Color.argb(a, Color.red(base), Color.green(base), Color.blue(base))
-                style = Paint.Style.FILL
-                val blurPx = sh.size * 0.55f * appDensity * densityScale
-                if (blurPx > 0.5f) {
-                    maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-                }
-            }
+        // Outside/center shadow (reuses cached Paint + BlurMaskFilter)
+        val shadowPaint = shadowPaintCache[layer.id]
+        if (shadowPaint != null) {
+            val sh = layer.shadowEffects.shadow
             val dx = sh.offsetX * 0.45f * appDensity * densityScale
             val dy = sh.offsetY * 0.45f * appDensity * densityScale
-            canvas.drawRect(dx, dy, outW + dx, outH + dy, sp)
+            canvas.drawRect(dx, dy, outW + dx, outH + dy, shadowPaint)
         }
 
-        val drawLayerContent: () -> Unit = {
-            drawLayerBody(canvas, layer, remappedUs, layerPaint)
-        }
-
-        val hasShapeMask = layer.mask.hasActiveMasks()
-        val hasBrushErase = LayerEraserMaskRenderer.hasBrushStrokes(layer.eraserMask, null)
+        val hasShapeMask = hasShapeMaskByLayer[layer.id] == true
+        val hasBrushErase = hasBrushEraseByLayer[layer.id] == true
         if (hasShapeMask) {
             LayerMaskRenderer.drawMaskedContent(
                 canvas = canvas,
@@ -1594,10 +1812,10 @@ private class ProjectFrameRenderer(
                             eraserMask = layer.eraserMask,
                             activeStroke = null,
                             density = appDensity * densityScale,
-                            drawLayerContent = drawLayerContent
+                            drawLayerContent = { drawLayerBody(canvas, layer, remappedUs, layerPaint) }
                         )
                     } else {
-                        drawLayerContent()
+                        drawLayerBody(canvas, layer, remappedUs, layerPaint)
                     }
                 }
             )
@@ -1609,47 +1827,35 @@ private class ProjectFrameRenderer(
                 eraserMask = layer.eraserMask,
                 activeStroke = null,
                 density = appDensity * densityScale,
-                drawLayerContent = drawLayerContent
+                drawLayerContent = { drawLayerBody(canvas, layer, remappedUs, layerPaint) }
             )
         } else {
-            drawLayerContent()
+            drawLayerBody(canvas, layer, remappedUs, layerPaint)
         }
 
         canvas.restore()
     }
 
     private fun drawLayerBody(canvas: Canvas, layer: EditorLayer, remappedUs: Long, paint: Paint) {
-        // Check for cached effect bitmap (Emboss / Depth / Unified)
-        val savedUnified = layer.unifiedEffect?.takeIf { it.isActive && it.type != null }
-        val savedDepth = layer.depthEffect?.takeIf { it.isActive && it.type != null }
-        val savedEmboss = layer.embossEffect?.takeIf { it.isActive && it.style != null }
-        if (savedUnified != null || savedDepth != null || savedEmboss != null) {
-            val keys = when {
-                savedUnified != null ->
-                    EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "FINAL", projectAspectRatio) to
-                        EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "PREVIEW", projectAspectRatio)
-                savedDepth != null ->
-                    EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "FINAL", projectAspectRatio) to
-                        EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "PREVIEW", projectAspectRatio)
-                else ->
-                    EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss!!, "FINAL", projectAspectRatio) to
-                        EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss, "PREVIEW", projectAspectRatio)
+        val cachedEffect = effectBitmapCache[layer.id]
+        if (cachedEffect != null && !cachedEffect.isRecycled) {
+            if (layer.type == LayerType.TEXT || layer.type == LayerType.DRAWING) {
+                drawBitmapFit(canvas, cachedEffect, outW.toFloat(), outH.toFloat(), paint)
+            } else {
+                drawBitmapCenterCrop(canvas, cachedEffect, outW.toFloat(), outH.toFloat(), paint)
             }
-            val cached = EmbossLayerSourceLoader.getBestCachedRender(keys.first, keys.second)?.first?.bitmap
-            if (cached != null && !cached.isRecycled) {
-                val safeCached = ensureSoftwareBitmap(cached)
-                if (layer.type == LayerType.TEXT || layer.type == LayerType.DRAWING) {
-                    drawBitmapFit(canvas, safeCached, outW.toFloat(), outH.toFloat(), paint)
-                } else {
-                    drawBitmapCenterCrop(canvas, safeCached, outW.toFloat(), outH.toFloat(), paint)
-                }
-                if (safeCached !== cached && !safeCached.isRecycled) safeCached.recycle()
-                return
-            }
+            return
         }
 
         when (layer.type) {
-            LayerType.TEXT -> drawTextLayer(canvas, layer, paint)
+            LayerType.TEXT -> {
+                val cachedText = textBitmapCache[layer.id]
+                if (cachedText != null && !cachedText.isRecycled) {
+                    canvas.drawBitmap(cachedText, 0f, 0f, paint)
+                } else {
+                    drawTextLayer(canvas, layer, paint)
+                }
+            }
             LayerType.DRAWING -> {
                 DrawingCanvasEngine.drawDrawingLayer(
                     canvas = canvas,
@@ -1665,8 +1871,9 @@ private class ProjectFrameRenderer(
                 if (bmp != null && !bmp.isRecycled) {
                     drawBitmapCenterCrop(canvas, bmp, outW.toFloat(), outH.toFloat(), paint)
                 } else {
-                    val fill = Paint().apply { color = layer.accentColorHex.toInt(); alpha = paint.alpha }
-                    canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), fill)
+                    fallbackFillPaint.color = layer.accentColorHex.toInt()
+                    fallbackFillPaint.alpha = paint.alpha
+                    canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), fallbackFillPaint)
                 }
             }
             else -> {
@@ -1674,11 +1881,23 @@ private class ProjectFrameRenderer(
                 if (bmp != null) {
                     drawBitmapCenterCrop(canvas, bmp, outW.toFloat(), outH.toFloat(), paint)
                 } else {
-                    val fill = Paint().apply { color = layer.accentColorHex.toInt(); alpha = paint.alpha }
-                    canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), fill)
+                    fallbackFillPaint.color = layer.accentColorHex.toInt()
+                    fallbackFillPaint.alpha = paint.alpha
+                    canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), fallbackFillPaint)
                 }
             }
         }
+    }
+
+    private fun renderTextLayerToBitmap(layer: EditorLayer): Bitmap? {
+        if (layer.textStyle == null) return null
+        return runCatching {
+            val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val fullAlphaPaint = Paint().apply { alpha = 255 }
+            drawTextLayer(canvas, layer, fullAlphaPaint)
+            bmp
+        }.getOrNull()
     }
 
     private fun drawTextLayer(canvas: Canvas, layer: EditorLayer, basePaint: Paint) {
@@ -1795,7 +2014,8 @@ private class ProjectFrameRenderer(
         val drawH = safeBmp.height * scale
         val left = (dstW - drawW) * 0.5f
         val top = (dstH - drawH) * 0.5f
-        canvas.drawBitmap(safeBmp, null, RectF(left, top, left + drawW, top + drawH), paint)
+        reusableDstRect.set(left, top, left + drawW, top + drawH)
+        canvas.drawBitmap(safeBmp, null, reusableDstRect, paint)
         if (safeBmp !== bmp && !safeBmp.isRecycled) safeBmp.recycle()
     }
 
@@ -1806,7 +2026,8 @@ private class ProjectFrameRenderer(
         val drawH = safeBmp.height * scale
         val left = (dstW - drawW) * 0.5f
         val top = (dstH - drawH) * 0.5f
-        canvas.drawBitmap(safeBmp, null, RectF(left, top, left + drawW, top + drawH), paint)
+        reusableDstRect.set(left, top, left + drawW, top + drawH)
+        canvas.drawBitmap(safeBmp, null, reusableDstRect, paint)
         if (safeBmp !== bmp && !safeBmp.isRecycled) safeBmp.recycle()
     }
 
@@ -1856,5 +2077,14 @@ private class ProjectFrameRenderer(
         cachedBlurBitmap = null
         bitmapCache.values.forEach { if (!it.isRecycled) it.recycle() }
         bitmapCache.clear()
+        textBitmapCache.values.forEach { if (!it.isRecycled) it.recycle() }
+        textBitmapCache.clear()
+        effectOwnedBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+        effectOwnedBitmaps.clear()
+        effectBitmapCache.clear()
+        colorFilterCache.clear()
+        shadowPaintCache.clear()
+        hasShapeMaskByLayer.clear()
+        hasBrushEraseByLayer.clear()
     }
 }

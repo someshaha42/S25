@@ -37,6 +37,9 @@ internal class SequentialVideoFrameReader(
     private var rotationDeg = 0
 
     private var argbScratch = IntArray(0)
+    private var yPlaneScratch = ByteArray(0)
+    private var uPlaneScratch = ByteArray(0)
+    private var vPlaneScratch = ByteArray(0)
     private var rawBitmap: Bitmap? = null
     private var rotatedBitmap: Bitmap? = null
     private var rotatedCanvas: Canvas? = null
@@ -211,14 +214,24 @@ internal class SequentialVideoFrameReader(
         return null
     }
 
+    private fun readPlaneBytes(buffer: java.nio.ByteBuffer, current: ByteArray): Pair<ByteArray, Int> {
+        val len = buffer.limit()
+        val arr = if (current.size < len) ByteArray(len) else current
+        buffer.position(0)
+        buffer.get(arr, 0, len)
+        return arr to len
+    }
+
     private fun convertYuvImageToBitmap(image: Image) {
         val w = image.width
         val h = image.height
         val crop = image.cropRect
-        val cw = crop.width().coerceAtLeast(1)
-        val ch = crop.height().coerceAtLeast(1)
-        val left = crop.left
-        val top = crop.top
+        val left = crop.left.coerceIn(0, (w - 1).coerceAtLeast(0))
+        val top = crop.top.coerceIn(0, (h - 1).coerceAtLeast(0))
+        val right = crop.right.coerceIn(left + 1, w.coerceAtLeast(left + 1))
+        val bottom = crop.bottom.coerceIn(top + 1, h.coerceAtLeast(top + 1))
+        val cw = right - left
+        val ch = bottom - top
 
         val totalPixels = cw * ch
         if (argbScratch.size != totalPixels) {
@@ -235,9 +248,9 @@ internal class SequentialVideoFrameReader(
         val yPlane = image.planes[0]
         val uPlane = image.planes[1]
         val vPlane = image.planes[2]
-        val yBuf = yPlane.buffer
-        val uBuf = uPlane.buffer
-        val vBuf = vPlane.buffer
+        val (yArr, yLimit) = readPlaneBytes(yPlane.buffer, yPlaneScratch).also { yPlaneScratch = it.first }
+        val (uArr, uLimit) = readPlaneBytes(uPlane.buffer, uPlaneScratch).also { uPlaneScratch = it.first }
+        val (vArr, vLimit) = readPlaneBytes(vPlane.buffer, vPlaneScratch).also { vPlaneScratch = it.first }
         val yRowStride = yPlane.rowStride
         val yPixelStride = yPlane.pixelStride
         val uRowStride = uPlane.rowStride
@@ -245,34 +258,64 @@ internal class SequentialVideoFrameReader(
         val vRowStride = vPlane.rowStride
         val vPixelStride = vPlane.pixelStride
 
-        val yLimit = yBuf.limit()
-        val uLimit = uBuf.limit()
-        val vLimit = vBuf.limit()
-
         val out = argbScratch
-        var outIdx = 0
-        for (j in 0 until ch) {
-            val srcY = (top + j).coerceIn(0, h - 1)
-            val yRowBase = srcY * yRowStride
-            val uvRow = srcY ushr 1
-            val uRowBase = uvRow * uRowStride
-            val vRowBase = uvRow * vRowStride
-            for (i in 0 until cw) {
-                val srcX = (left + i).coerceIn(0, w - 1)
-                val yPos = yRowBase + srcX * yPixelStride
-                val uvCol = srcX ushr 1
-                val uPos = uRowBase + uvCol * uPixelStride
-                val vPos = vRowBase + uvCol * vPixelStride
+        val fastPath = yPixelStride == 1 && (left and 1) == 0 && (top and 1) == 0 && (cw and 1) == 0 && (ch and 1) == 0
+        if (fastPath && (uPixelStride == 1 || uPixelStride == 2) && (vPixelStride == 1 || vPixelStride == 2)) {
+            var j = 0
+            while (j < ch) {
+                val srcY0 = top + j
+                val yBase0 = srcY0 * yRowStride + left
+                val yBase1 = yBase0 + yRowStride
+                val uvRow = srcY0 ushr 1
+                val uBase = uvRow * uRowStride + (left ushr 1) * uPixelStride
+                val vBase = uvRow * vRowStride + (left ushr 1) * vPixelStride
+                val outRow0 = j * cw
+                val outRow1 = outRow0 + cw
+                var i = 0
+                var uvOffU = uBase
+                var uvOffV = vBase
+                while (i < cw) {
+                    val uVal = if (uvOffU < uLimit) (uArr[uvOffU].toInt() and 0xFF) - 128 else 0
+                    val vVal = if (uvOffV < vLimit) (vArr[uvOffV].toInt() and 0xFF) - 128 else 0
+                    val rV = 1634 * vVal
+                    val gUV = 833 * vVal + 400 * uVal
+                    val bU = 2066 * uVal
 
-                val yVal = if (yPos < yLimit) (yBuf.get(yPos).toInt() and 0xFF) - 16 else 0
-                val uVal = if (uPos < uLimit) (uBuf.get(uPos).toInt() and 0xFF) - 128 else 0
-                val vVal = if (vPos < vLimit) (vBuf.get(vPos).toInt() and 0xFF) - 128 else 0
+                    val p00 = yBase0 + i
+                    val p01 = p00 + 1
+                    val p10 = yBase1 + i
+                    val p11 = p10 + 1
 
-                val y1192 = 1192 * yVal.coerceAtLeast(0)
-                val r = ((y1192 + 1634 * vVal) shr 10).coerceIn(0, 255)
-                val g = ((y1192 - 833 * vVal - 400 * uVal) shr 10).coerceIn(0, 255)
-                val b = ((y1192 + 2066 * uVal) shr 10).coerceIn(0, 255)
-                out[outIdx++] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    out[outRow0 + i] = yuvToArgb(if (p00 < yLimit) (yArr[p00].toInt() and 0xFF) - 16 else 0, rV, gUV, bU)
+                    out[outRow0 + i + 1] = yuvToArgb(if (p01 < yLimit) (yArr[p01].toInt() and 0xFF) - 16 else 0, rV, gUV, bU)
+                    out[outRow1 + i] = yuvToArgb(if (p10 < yLimit) (yArr[p10].toInt() and 0xFF) - 16 else 0, rV, gUV, bU)
+                    out[outRow1 + i + 1] = yuvToArgb(if (p11 < yLimit) (yArr[p11].toInt() and 0xFF) - 16 else 0, rV, gUV, bU)
+
+                    i += 2
+                    uvOffU += uPixelStride
+                    uvOffV += vPixelStride
+                }
+                j += 2
+            }
+        } else {
+            var outIdx = 0
+            for (j in 0 until ch) {
+                val srcY = top + j
+                val yRowBase = srcY * yRowStride
+                val uvRow = srcY ushr 1
+                val uRowBase = uvRow * uRowStride
+                val vRowBase = uvRow * vRowStride
+                for (i in 0 until cw) {
+                    val srcX = left + i
+                    val yPos = yRowBase + srcX * yPixelStride
+                    val uvCol = srcX ushr 1
+                    val uPos = uRowBase + uvCol * uPixelStride
+                    val vPos = vRowBase + uvCol * vPixelStride
+                    val yVal = if (yPos < yLimit) (yArr[yPos].toInt() and 0xFF) - 16 else 0
+                    val uVal = if (uPos < uLimit) (uArr[uPos].toInt() and 0xFF) - 128 else 0
+                    val vVal = if (vPos < vLimit) (vArr[vPos].toInt() and 0xFF) - 128 else 0
+                    out[outIdx++] = yuvToArgb(yVal, 1634 * vVal, 833 * vVal + 400 * uVal, 2066 * uVal)
+                }
             }
         }
         dst.setPixels(out, 0, cw, 0, 0, cw, ch)
@@ -299,6 +342,14 @@ internal class SequentialVideoFrameReader(
             rotMatrix.postTranslate(rotW * 0.5f, rotH * 0.5f)
             rotatedCanvas?.drawBitmap(dst, rotMatrix, null)
         }
+    }
+
+    private inline fun yuvToArgb(yVal: Int, rV: Int, gUV: Int, bU: Int): Int {
+        val y1192 = 1192 * (if (yVal > 0) yVal else 0)
+        val r = ((y1192 + rV) shr 10).coerceIn(0, 255)
+        val g = ((y1192 - gUV) shr 10).coerceIn(0, 255)
+        val b = ((y1192 + bU) shr 10).coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     private fun activeBitmap(): Bitmap? {
@@ -341,5 +392,9 @@ internal class SequentialVideoFrameReader(
         rotatedCanvas = null
         lastFallbackBmp?.takeIf { !it.isRecycled }?.recycle()
         lastFallbackBmp = null
+        argbScratch = IntArray(0)
+        yPlaneScratch = ByteArray(0)
+        uPlaneScratch = ByteArray(0)
+        vPlaneScratch = ByteArray(0)
     }
 }
