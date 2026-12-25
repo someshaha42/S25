@@ -35,10 +35,10 @@ import com.example.ui.theme.S5TimelinePlayhead
  *
  * ZERO wasted header space: option panel content fills 100% from the very top edge,
  * and the crisp Minus (—) bar sits FLUSH right on the top border (transparent overlay grab zone).
- * - Drag UP -> smoothly grows panel & shrinks canvas 1:1 until hard max limit.
- * - Drag DOWN -> smoothly shrinks panel & grows canvas 1:1 until hard floor.
- * - Release anywhere -> stays strictly locked there like a solid physical block (zero bounce/snap).
- * - Release all the way down at the floor -> cleanly closes & commits the option panel.
+ * - Never resizes or moves the canvas or panel!
+ * - Dragging the Minus (—) bar DOWN smoothly blends/fades the panel out to reveal the Edit Screen.
+ * - Release at < 50% (or light touch) -> smoothly fades back open.
+ * - Release at >= 50% (halfway or full down) -> cleanly closes & commits the option panel.
  */
 @Composable
 fun WorkspacePanelFrame(
@@ -53,7 +53,7 @@ fun WorkspacePanelFrame(
     val latestLayout by rememberUpdatedState(layout)
     val latestOnCollapseClose by rememberUpdatedState(onCollapseClose)
 
-    val handleBarColor = if (focusService.isActivelyResizing) {
+    val handleBarColor = if (focusService.isActivelyDismissing) {
         S5TimelinePlayhead
     } else {
         palette.textSecondary.copy(alpha = 0.78f)
@@ -74,16 +74,16 @@ fun WorkspacePanelFrame(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(16.dp)
+                .height(20.dp)
                 .zIndex(15f)
-                .semantics { contentDescription = "Resize option panel" }
+                .semantics { contentDescription = "Swipe down to close option panel" }
                 .pointerInput(focusService) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val startY = down.position.y
                         var startedDrag = false
                         var prevY = startY
-                        val slop = viewConfiguration.touchSlop * 0.7f
+                        val slop = viewConfiguration.touchSlop * 0.75f
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -94,27 +94,21 @@ fun WorkspacePanelFrame(
                                 }
                                 val curY = change.position.y
                                 if (!startedDrag) {
-                                    if (kotlin.math.abs(curY - startY) >= slop) {
+                                    // Only begin dismiss blend on deliberate downward drag (ignore light taps/upward brushes)
+                                    if ((curY - startY) >= slop) {
                                         startedDrag = true
-                                        focusService.beginPanelResize(
-                                            currentPanelHeightDp = latestLayout.panelHeightDp,
-                                            maxPanelHeightDp = latestLayout.maxPanelHeightDp
+                                        focusService.beginDismissDrag(
+                                            currentPanelHeightDp = latestLayout.panelHeightDp
                                         )
                                         val deltaDp = with(density) { (curY - startY).toDp().value }
-                                        focusService.dragPanelResizeBy(
-                                            deltaYDp = deltaDp,
-                                            maxPanelHeightDp = latestLayout.maxPanelHeightDp
-                                        )
+                                        focusService.dragDismissBy(deltaDp)
                                         prevY = curY
                                         change.consume()
                                     }
                                 } else {
                                     val deltaDp = with(density) { (curY - prevY).toDp().value }
                                     if (deltaDp != 0f) {
-                                        focusService.dragPanelResizeBy(
-                                            deltaYDp = deltaDp,
-                                            maxPanelHeightDp = latestLayout.maxPanelHeightDp
-                                        )
+                                        focusService.dragDismissBy(deltaDp)
                                         prevY = curY
                                     }
                                     change.consume()
@@ -122,7 +116,7 @@ fun WorkspacePanelFrame(
                             }
                         } finally {
                             if (startedDrag) {
-                                val shouldClose = focusService.endPanelResize()
+                                val shouldClose = focusService.endDismissDrag()
                                 if (shouldClose) {
                                     latestOnCollapseClose()
                                 }
@@ -141,7 +135,7 @@ fun WorkspacePanelFrame(
                     .height(0.5.dp)
                     .background(palette.divider)
             )
-            // Solid Minus (—) bar sitting flush right against the top edge (zero extra space!)
+            // Solid Minus (—) bar sitting flush right against the top edge
             Box(
                 modifier = Modifier
                     .padding(top = 2.dp)

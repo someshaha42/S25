@@ -482,9 +482,9 @@ fun TimelineBarSection(
         val trackHeight = TRACK_HEIGHT_DP
         val trackSpacing = TRACK_SPACING_DP
         val rowStepDp = trackHeight + trackSpacing
-        val rulerHeight = if (isFocusedSingleLayer) 22.dp else RULER_HEIGHT_DP
-        val rulerToTracksGap = if (isFocusedSingleLayer) 4.dp else RULER_TO_TRACKS_GAP_DP
-        val tracksInnerBottomPad = if (isFocusedSingleLayer) 8.dp else 72.dp
+        val rulerHeight = if (isFocusedSingleLayer) 0.dp else RULER_HEIGHT_DP
+        val rulerToTracksGap = if (isFocusedSingleLayer) 6.dp else RULER_TO_TRACKS_GAP_DP
+        val tracksInnerBottomPad = if (isFocusedSingleLayer) 6.dp else 72.dp
 
         val rowStepPx = with(density) { rowStepDp.toPx() }
         val trackHeightPx = with(density) { trackHeight.toPx() }
@@ -535,49 +535,51 @@ fun TimelineBarSection(
                             .fillMaxHeight()
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Virtualized Time Ruler Row (draws ONLY visible ticks & midpoint dots)
-                            val scrollPxSnapshot = hScroll.value
-                            val viewportWidthPx = with(density) { viewportWidth.toPx() }
-                            val rulerHeightPx = with(density) { rulerHeight.toPx() }
-                            val stepSec = chooseRulerStepSeconds(pxPerSec)
-                            val contentWidthPx = with(density) { timelineContentWidth.toPx() }
+                            if (!isFocusedSingleLayer) {
+                                // Virtualized Time Ruler Row (draws ONLY visible ticks & midpoint dots)
+                                val scrollPxSnapshot = hScroll.value
+                                val viewportWidthPx = with(density) { viewportWidth.toPx() }
+                                val rulerHeightPx = with(density) { rulerHeight.toPx() }
+                                val stepSec = chooseRulerStepSeconds(pxPerSec)
+                                val contentWidthPx = with(density) { timelineContentWidth.toPx() }
 
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(rulerHeight)
-                            ) {
-                                val visStartPx = (scrollPxSnapshot - viewportWidthPx).coerceAtLeast(0f)
-                                val visEndPx = (scrollPxSnapshot + viewportWidthPx * 1.6f)
-                                    .coerceAtMost(contentWidthPx + stepSec * pxPerSecPx)
-                                val firstIdx = floor(visStartPx / (stepSec * pxPerSecPx)).toInt().coerceAtLeast(0)
-                                val lastIdx = ceil(visEndPx / (stepSec * pxPerSecPx)).toInt().coerceAtLeast(firstIdx)
-                                val dotRadiusPx = 1.25.dp.toPx()
-                                val centerY = rulerHeightPx * 0.50f
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(rulerHeight)
+                                ) {
+                                    val visStartPx = (scrollPxSnapshot - viewportWidthPx).coerceAtLeast(0f)
+                                    val visEndPx = (scrollPxSnapshot + viewportWidthPx * 1.6f)
+                                        .coerceAtMost(contentWidthPx + stepSec * pxPerSecPx)
+                                    val firstIdx = floor(visStartPx / (stepSec * pxPerSecPx)).toInt().coerceAtLeast(0)
+                                    val lastIdx = ceil(visEndPx / (stepSec * pxPerSecPx)).toInt().coerceAtLeast(firstIdx)
+                                    val dotRadiusPx = 1.25.dp.toPx()
+                                    val centerY = rulerHeightPx * 0.50f
 
-                                for (idx in firstIdx..lastIdx) {
-                                    val sec = idx.toLong() * stepSec
-                                    val x = sec * pxPerSecPx
-                                    if (x <= contentWidthPx + pxPerSecPx * stepSec * 0.5f) {
-                                        val label = formatShortTimeUs(sec * 1_000_000L)
-                                        val measured = textMeasurer.measure(
-                                            text = label,
-                                            style = rulerLabelStyle
-                                        )
-                                        drawText(
-                                            textLayoutResult = measured,
-                                            topLeft = Offset(
-                                                x = (x - measured.size.width / 2f).coerceAtLeast(0f),
-                                                y = centerY - measured.size.height / 2f
+                                    for (idx in firstIdx..lastIdx) {
+                                        val sec = idx.toLong() * stepSec
+                                        val x = sec * pxPerSecPx
+                                        if (x <= contentWidthPx + pxPerSecPx * stepSec * 0.5f) {
+                                            val label = formatShortTimeUs(sec * 1_000_000L)
+                                            val measured = textMeasurer.measure(
+                                                text = label,
+                                                style = rulerLabelStyle
                                             )
-                                        )
-                                        val halfX = x + (stepSec * 0.5f) * pxPerSecPx
-                                        if (halfX <= contentWidthPx + 2f) {
-                                            drawCircle(
-                                                color = S5TimelineRulerDot,
-                                                radius = dotRadiusPx,
-                                                center = Offset(halfX, centerY)
+                                            drawText(
+                                                textLayoutResult = measured,
+                                                topLeft = Offset(
+                                                    x = (x - measured.size.width / 2f).coerceAtLeast(0f),
+                                                    y = centerY - measured.size.height / 2f
+                                                )
                                             )
+                                            val halfX = x + (stepSec * 0.5f) * pxPerSecPx
+                                            if (halfX <= contentWidthPx + 2f) {
+                                                drawCircle(
+                                                    color = S5TimelineRulerDot,
+                                                    radius = dotRadiusPx,
+                                                    center = Offset(halfX, centerY)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1449,20 +1451,39 @@ fun TimelineBarSection(
             }
         }
 
-        // Fixed Top-Left Timer Readout ("00:00 / 15:09") over smooth matte #131313 gradient mask
+        // Live Timer Readout ("00:00 / 00:05")
+        // - Normal mode: top-left ruler row
+        // - Focused option-panel mode: floating transparently on the LEFT side of the single layer row (no box/border)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .height(rulerHeight)
-                .zIndex(24f)
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to S5TimelineBg,
-                        0.78f to S5TimelineBg,
-                        1.0f to Color.Transparent
-                    )
+                .then(
+                    if (isFocusedSingleLayer) {
+                        Modifier
+                            .offset(y = rulerToTracksGap)
+                            .height(trackHeight)
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to S5TimelineBg.copy(alpha = 0.94f),
+                                    0.78f to S5TimelineBg.copy(alpha = 0.86f),
+                                    1.0f to Color.Transparent
+                                )
+                            )
+                            .padding(start = 10.dp, end = 16.dp)
+                    } else {
+                        Modifier
+                            .height(rulerHeight)
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to S5TimelineBg,
+                                    0.78f to S5TimelineBg,
+                                    1.0f to Color.Transparent
+                                )
+                            )
+                            .padding(start = 10.dp, end = 22.dp)
+                    }
                 )
-                .padding(start = 10.dp, end = 22.dp)
+                .zIndex(26f)
                 .testTag("timeline_duration_readout"),
             verticalAlignment = Alignment.CenterVertically
         ) {

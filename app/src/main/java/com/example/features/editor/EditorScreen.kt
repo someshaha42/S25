@@ -2,6 +2,8 @@ package com.example.features.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -59,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -344,6 +347,13 @@ fun EditorScreen(
         } else {
             project.canvasBackground
         }
+        val blendedDismissProgress by animateFloatAsState(
+            targetValue = focusService.dismissProgress,
+            animationSpec = if (focusService.isActivelyDismissing) snap() else tween(durationMillis = 190),
+            label = "option_panel_blend_dismiss"
+        )
+        val optionPanelAlpha = (1f - blendedDismissProgress).coerceIn(0f, 1f)
+
         Column(modifier = Modifier.fillMaxSize()) {
             // Workspace area (bars 2-5) — top bar removed to maximize live canvas area
             Column(
@@ -362,9 +372,9 @@ fun EditorScreen(
                     selectedLayerId = state.selectedLayerId,
                     normalCanvasFraction = state.splitterFraction
                 )
+                // Canvas height stays 100% FIXED between Normal Edit mode and Option Panel mode
                 val canvasModifier = when {
                     state.isFullscreenPreview -> Modifier.fillMaxWidth().weight(1f)
-                    focusLayout.isFocusActive -> Modifier.fillMaxWidth().height(focusLayout.canvasHeightDp.dp)
                     workspaceHeightPx > 1f -> Modifier.fillMaxWidth().height(focusLayout.canvasHeightDp.dp)
                     else -> Modifier.fillMaxWidth().weight(0.54f)
                 }
@@ -452,13 +462,7 @@ fun EditorScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
-                                if (focusLayout.isFocusActive) {
-                                    Modifier.height(
-                                        (focusLayout.controlBarHeightDp +
-                                            focusLayout.focusedStripHeightDp +
-                                            focusLayout.panelHeightDp).dp
-                                    )
-                                } else if (workspaceHeightPx > 1f) {
+                                if (workspaceHeightPx > 1f) {
                                     Modifier.weight(1f)
                                 } else {
                                     Modifier.weight(0.46f)
@@ -530,55 +534,99 @@ fun EditorScreen(
                                     viewModel.closeOptionPanel(applyChanges = true)
                                 }
                             }
-                            // Focused Single-Layer Timeline Strip pinned directly above EVERY option panel
-                            TimelineBarSection(
-                                project = displayProject,
-                                selectedLayerId = state.selectedLayerId,
-                                currentTimeUs = state.playback.currentTimeUs,
-                                pxPerSec = state.timelineZoomPxPerSec,
-                                isPlaying = state.playback.isPlaying,
-                                onScrubTo = { viewModel.scrubTo(it) },
-                                onZoomTimeline = { viewModel.zoomTimeline(it) },
-                                onZoomTimelineBounded = { factor, minZoom, maxZoom ->
-                                    viewModel.zoomTimeline(factor, minZoom, maxZoom)
-                                },
-                                onToggleSelectLayer = { viewModel.selectLayer(it, toggleIfSame = false) },
-                                onSelectLayer = { viewModel.selectLayer(it, toggleIfSame = false) },
-                                onDeselectAll = {},
-                                onBeginLayerDrag = { viewModel.beginTimelineLayerDrag() },
-                                onSetLayerStart = { id, startUs -> viewModel.setLayerStartTime(id, startUs) },
-                                onSetLayerRange = { id, startUs, durUs -> viewModel.setLayerRange(id, startUs, durUs) },
-                                onDropLayerOnTrackOrGap = { id, targetRow, insertAsNewRow, startUs, ripplePushFromUs ->
-                                    viewModel.dropLayerOnTrackOrGap(id, targetRow, insertAsNewRow, startUs, ripplePushFromUs)
-                                },
-                                onEndLayerDrag = { viewModel.endTimelineLayerDrag() },
-                                onPausePlayback = { viewModel.stopPlayback() },
-                                onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
-                                onToggleRowHidden = { viewModel.toggleTrackRowHidden(it) },
-                                onToggleRowLocked = { viewModel.toggleTrackRowLocked(it) },
-                                onToggleRowMuted = { viewModel.toggleTrackRowMuted(it) },
-                                onBeginKeyframeDrag = { viewModel.beginKeyframeDrag() },
-                                onMoveKeyframe = { layerId, kfId, newTimeUs ->
-                                    viewModel.moveKeyframeTimestamp(layerId, kfId, newTimeUs)
-                                },
-                                onEndKeyframeDrag = { viewModel.endKeyframeDrag() },
-                                speedScale = state.settings.timelineSpeedScale,
-                                sensitivity = state.settings.timelineSensitivity,
-                                touchResponseMs = state.settings.timelineTouchResponseMs,
-                                isFocusedSingleLayer = true,
-                                isCurveGraphActive = activePanel == OptionPanelType.CURVE_GRAPH,
-                                onAddOrRemoveKeyframe = { viewModel.addOrUpdateKeyframeAtPlayhead() },
-                                onOpenCurveGraph = {
-                                    if (activePanel == OptionPanelType.CURVE_GRAPH) {
-                                        viewModel.closeOptionPanel(applyChanges = false)
-                                    } else {
-                                        viewModel.openCurveGraphEditor()
-                                    }
-                                },
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(focusLayout.focusedStripHeightDp.dp)
-                            )
+                                    .weight(1f)
+                            ) {
+                                // Underlying Edit Screen Timeline softly blends in while dragging the Minus bar down
+                                if (blendedDismissProgress > 0.005f) {
+                                    TimelineBarSection(
+                                        project = displayProject,
+                                        selectedLayerId = state.selectedLayerId,
+                                        currentTimeUs = state.playback.currentTimeUs,
+                                        pxPerSec = state.timelineZoomPxPerSec,
+                                        isPlaying = state.playback.isPlaying,
+                                        onScrubTo = {},
+                                        onZoomTimeline = {},
+                                        onZoomTimelineBounded = { _, _, _ -> },
+                                        onToggleSelectLayer = {},
+                                        onSelectLayer = {},
+                                        onDeselectAll = {},
+                                        onBeginLayerDrag = {},
+                                        onSetLayerStart = { _, _ -> },
+                                        onSetLayerRange = { _, _, _ -> },
+                                        onDropLayerOnTrackOrGap = { _, _, _, _, _ -> },
+                                        onEndLayerDrag = {},
+                                        onPausePlayback = {},
+                                        onThumbnailClick = {},
+                                        speedScale = state.settings.timelineSpeedScale,
+                                        sensitivity = state.settings.timelineSensitivity,
+                                        touchResponseMs = state.settings.timelineTouchResponseMs,
+                                        isFocusedSingleLayer = false,
+                                        isCurveGraphActive = false,
+                                        onAddOrRemoveKeyframe = {},
+                                        onOpenCurveGraph = {},
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer { alpha = blendedDismissProgress }
+                                    )
+                                }
+
+                                // Option Panel + Clean Focused Single-Layer Strip (NO ruler row!)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = optionPanelAlpha }
+                                ) {
+                                    TimelineBarSection(
+                                        project = displayProject,
+                                        selectedLayerId = state.selectedLayerId,
+                                        currentTimeUs = state.playback.currentTimeUs,
+                                        pxPerSec = state.timelineZoomPxPerSec,
+                                        isPlaying = state.playback.isPlaying,
+                                        onScrubTo = { viewModel.scrubTo(it) },
+                                        onZoomTimeline = { viewModel.zoomTimeline(it) },
+                                        onZoomTimelineBounded = { factor, minZoom, maxZoom ->
+                                            viewModel.zoomTimeline(factor, minZoom, maxZoom)
+                                        },
+                                        onToggleSelectLayer = { viewModel.selectLayer(it, toggleIfSame = false) },
+                                        onSelectLayer = { viewModel.selectLayer(it, toggleIfSame = false) },
+                                        onDeselectAll = {},
+                                        onBeginLayerDrag = { viewModel.beginTimelineLayerDrag() },
+                                        onSetLayerStart = { id, startUs -> viewModel.setLayerStartTime(id, startUs) },
+                                        onSetLayerRange = { id, startUs, durUs -> viewModel.setLayerRange(id, startUs, durUs) },
+                                        onDropLayerOnTrackOrGap = { id, targetRow, insertAsNewRow, startUs, ripplePushFromUs ->
+                                            viewModel.dropLayerOnTrackOrGap(id, targetRow, insertAsNewRow, startUs, ripplePushFromUs)
+                                        },
+                                        onEndLayerDrag = { viewModel.endTimelineLayerDrag() },
+                                        onPausePlayback = { viewModel.stopPlayback() },
+                                        onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
+                                        onToggleRowHidden = { viewModel.toggleTrackRowHidden(it) },
+                                        onToggleRowLocked = { viewModel.toggleTrackRowLocked(it) },
+                                        onToggleRowMuted = { viewModel.toggleTrackRowMuted(it) },
+                                        onBeginKeyframeDrag = { viewModel.beginKeyframeDrag() },
+                                        onMoveKeyframe = { layerId, kfId, newTimeUs ->
+                                            viewModel.moveKeyframeTimestamp(layerId, kfId, newTimeUs)
+                                        },
+                                        onEndKeyframeDrag = { viewModel.endKeyframeDrag() },
+                                        speedScale = state.settings.timelineSpeedScale,
+                                        sensitivity = state.settings.timelineSensitivity,
+                                        touchResponseMs = state.settings.timelineTouchResponseMs,
+                                        isFocusedSingleLayer = true,
+                                        isCurveGraphActive = activePanel == OptionPanelType.CURVE_GRAPH,
+                                        onAddOrRemoveKeyframe = { viewModel.addOrUpdateKeyframeAtPlayhead() },
+                                        onOpenCurveGraph = {
+                                            if (activePanel == OptionPanelType.CURVE_GRAPH) {
+                                                viewModel.closeOptionPanel(applyChanges = false)
+                                            } else {
+                                                viewModel.openCurveGraphEditor()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(focusLayout.focusedStripHeightDp.dp)
+                                    )
 
                             if (activePanel == OptionPanelType.MASK) {
                                 // Reserve exact layout slot while the real Mask Option Panel renders
@@ -830,6 +878,8 @@ fun EditorScreen(
                                 )
                                 }
                             }
+                                }
+                            }
                         } else {
                             // BAR 4 — TIMELINE BAR
                             TimelineBarSection(
@@ -909,6 +959,7 @@ fun EditorScreen(
                     .offset { IntOffset(offsetX, offsetY) }
                     .size(width = panelWidthDp, height = panelHeightDp)
                     .zIndex(20f)
+                    .graphicsLayer { alpha = optionPanelAlpha }
             ) {
                 WorkspacePanelFrame(
                     focusService = focusService,
@@ -949,12 +1000,14 @@ fun EditorScreen(
         }
 
         // BAR 6 — FLOATING BOTTOM TOOLBAR (Horizontally paged: Export is first on Page 0)
-        if (!state.isFullscreenPreview && state.editorMode == EditorMode.NORMAL) {
+        val bottomBarAlpha = if (state.editorMode == EditorMode.NORMAL) 1f else blendedDismissProgress
+        if (!state.isFullscreenPreview && (state.editorMode == EditorMode.NORMAL || bottomBarAlpha > 0.005f)) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .zIndex(12f)
+                    .zIndex(if (state.editorMode == EditorMode.NORMAL) 12f else 11f)
+                    .graphicsLayer { alpha = bottomBarAlpha }
                     .background(palette.toolbarSurface)
             ) {
                 Box(
