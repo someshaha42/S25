@@ -46,11 +46,11 @@ class WorkspaceFocusService {
     companion object {
         const val CONTROL_BAR_HEIGHT_DP = 48f
         const val FOCUSED_STRIP_HEIGHT_DP = 72f
-        const val DEFAULT_PANEL_RATIO = 0.34f
-        const val MAX_PANEL_RATIO = 0.56f
-        const val MIN_CANVAS_HEIGHT_DP = 112f
+        const val DEFAULT_PANEL_RATIO = 0.40f
+        const val MAX_PANEL_RATIO = 0.62f
+        const val MIN_CANVAS_HEIGHT_DP = 104f
         const val MIN_OPEN_PANEL_HEIGHT_DP = 84f
-        const val COLLAPSE_FLOOR_HEIGHT_DP = 42f
+        const val COLLAPSE_FLOOR_HEIGHT_DP = 44f
         const val HARD_MIN_DRAG_HEIGHT_DP = 28f
     }
 

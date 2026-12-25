@@ -353,10 +353,17 @@ fun ClipSpeedGraphView(
                         pathEffect = dashEffect
                     )
                 } else {
+                    val showDenseLabels = h >= 105.dp.toPx()
+                    val showMidLabel = h >= 68.dp.toPx()
                     SPEED_GRID_TICKS.forEach { (speedVal, label) ->
                         val yn = ClipSpeedCurveService.speedToYNorm(speedVal).toFloat()
                         val gy = padTop + (1f - yn) * h
                         val isBaseline = speedVal == 1.0
+                        val shouldDrawLabel = when {
+                            speedVal == 10.0 || speedVal == 0.1 -> true
+                            isBaseline -> showMidLabel
+                            else -> showDenseLabels
+                        }
                         drawLine(
                             color = if (isBaseline) SpeedPanelGrid.copy(alpha = 0.95f) else SpeedPanelGrid.copy(alpha = 0.65f),
                             start = Offset(padLeft, gy),
@@ -364,12 +371,14 @@ fun ClipSpeedGraphView(
                             strokeWidth = if (isBaseline) 1.1.dp.toPx() else 0.9.dp.toPx(),
                             pathEffect = dashEffect
                         )
-                        drawContext.canvas.nativeCanvas.drawText(
-                            label,
-                            padLeft - 6.dp.toPx(),
-                            gy + 3.5.dp.toPx(),
-                            labelPaint
-                        )
+                        if (shouldDrawLabel) {
+                            drawContext.canvas.nativeCanvas.drawText(
+                                label,
+                                padLeft - 6.dp.toPx(),
+                                gy + 3.5.dp.toPx(),
+                                labelPaint
+                            )
+                        }
                     }
                 }
 

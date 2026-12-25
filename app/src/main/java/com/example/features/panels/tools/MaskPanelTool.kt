@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -178,30 +179,8 @@ fun MaskPanelBody(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onCancel,
-                    modifier = Modifier.testTag("option_panel_cancel")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Cancel mask",
-                        tint = Color(0xFFB4BAC6),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onApply,
-                    modifier = Modifier.testTag("option_panel_apply")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Apply mask",
-                        tint = Color.White,
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
-            }
+            // Undo/Redo and Close/Commit are handled directly by the main Control Bar & flush top Minus handle
+            Spacer(modifier = Modifier.size(48.dp))
         }
 
         // Main Mask Tool Row — strictly the 5 active items (None, Split, Mirror, Rectangle, Circle)

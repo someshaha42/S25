@@ -221,6 +221,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val historyService = KeyframeHistoryService(maxSteps = 50)
     private val graphHistoryService = GraphHistoryService()
     private val speedCurveHistoryService = SpeedCurveHistoryService()
+    private val effectUndoStack = ArrayDeque<Triple<EmbossEffectData, DepthEffectData, UnifiedEffectData>>()
+    private val effectRedoStack = ArrayDeque<Triple<EmbossEffectData, DepthEffectData, UnifiedEffectData>>()
+    private val maskUndoStack = ArrayDeque<LayerMaskData>()
+    private val maskRedoStack = ArrayDeque<LayerMaskData>()
+    private val shadowUndoStack = ArrayDeque<LayerShadowBundle>()
+    private val shadowRedoStack = ArrayDeque<LayerShadowBundle>()
     val transformStateService = TransformStateService()
 
     private val _uiState = MutableStateFlow(S5UiState())
@@ -1612,6 +1618,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     applySpeedCurveSnapshot(category, restored)
                     refreshHistoryFlags()
                 }
+                OptionPanelType.EFFECT -> {
+                    val prev = effectUndoStack.removeLastOrNull() ?: return
+                    effectRedoStack.addLast(Triple(state.draftEffect, state.draftDepthEffect, state.draftUnifiedEffect))
+                    _uiState.update {
+                        it.copy(
+                            draftEffect = prev.first,
+                            draftDepthEffect = prev.second,
+                            draftUnifiedEffect = prev.third,
+                            isEffectSettingsOpen = prev.first.isActive || prev.second.isActive || prev.third.isActive
+                        )
+                    }
+                    refreshHistoryFlags()
+                }
+                OptionPanelType.MASK -> {
+                    val prev = maskUndoStack.removeLastOrNull() ?: return
+                    maskRedoStack.addLast(state.draftMask)
+                    _uiState.update { it.copy(draftMask = prev) }
+                    refreshHistoryFlags()
+                }
+                OptionPanelType.SHADOW -> {
+                    val prev = shadowUndoStack.removeLastOrNull() ?: return
+                    shadowRedoStack.addLast(state.draftShadow)
+                    _uiState.update { it.copy(draftShadow = prev) }
+                    refreshHistoryFlags()
+                }
                 else -> Unit
             }
             return
@@ -1650,6 +1681,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     applySpeedCurveSnapshot(category, restored)
                     refreshHistoryFlags()
                 }
+                OptionPanelType.EFFECT -> {
+                    val next = effectRedoStack.removeLastOrNull() ?: return
+                    effectUndoStack.addLast(Triple(state.draftEffect, state.draftDepthEffect, state.draftUnifiedEffect))
+                    _uiState.update {
+                        it.copy(
+                            draftEffect = next.first,
+                            draftDepthEffect = next.second,
+                            draftUnifiedEffect = next.third,
+                            isEffectSettingsOpen = next.first.isActive || next.second.isActive || next.third.isActive
+                        )
+                    }
+                    refreshHistoryFlags()
+                }
+                OptionPanelType.MASK -> {
+                    val next = maskRedoStack.removeLastOrNull() ?: return
+                    maskUndoStack.addLast(state.draftMask)
+                    _uiState.update { it.copy(draftMask = next) }
+                    refreshHistoryFlags()
+                }
+                OptionPanelType.SHADOW -> {
+                    val next = shadowRedoStack.removeLastOrNull() ?: return
+                    shadowUndoStack.addLast(state.draftShadow)
+                    _uiState.update { it.copy(draftShadow = next) }
+                    refreshHistoryFlags()
+                }
                 else -> Unit
             }
             return
@@ -1660,6 +1716,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         syncLiveTransformsAt(restored, state.playback.currentTimeUs)
         refreshHistoryFlags()
         persistProjects()
+    }
+
+    private fun pushEffectUndoSnapshot() {
+        val st = _uiState.value
+        effectUndoStack.addLast(Triple(st.draftEffect, st.draftDepthEffect, st.draftUnifiedEffect))
+        if (effectUndoStack.size > 30) effectUndoStack.removeFirst()
+        effectRedoStack.clear()
+    }
+
+    private fun pushMaskUndoSnapshot() {
+        maskUndoStack.addLast(_uiState.value.draftMask)
+        if (maskUndoStack.size > 30) maskUndoStack.removeFirst()
+        maskRedoStack.clear()
+    }
+
+    private fun pushShadowUndoSnapshot() {
+        shadowUndoStack.addLast(_uiState.value.draftShadow)
+        if (shadowUndoStack.size > 30) shadowUndoStack.removeFirst()
+        shadowRedoStack.clear()
     }
 
     private fun refreshHistoryFlags() {
@@ -1677,6 +1752,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         } else {
                             false to false
                         }
+                    OptionPanelType.EFFECT ->
+                        effectUndoStack.isNotEmpty() to effectRedoStack.isNotEmpty()
+                    OptionPanelType.MASK ->
+                        maskUndoStack.isNotEmpty() to maskRedoStack.isNotEmpty()
+                    OptionPanelType.SHADOW ->
+                        shadowUndoStack.isNotEmpty() to shadowRedoStack.isNotEmpty()
                     else -> false to false
                 }
             } else {
@@ -1722,6 +1803,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (panel == OptionPanelType.SPEED) {
             speedCurveHistoryService.clear()
+        }
+        if (panel == OptionPanelType.EFFECT) {
+            effectUndoStack.clear()
+            effectRedoStack.clear()
+        }
+        if (panel == OptionPanelType.MASK) {
+            maskUndoStack.clear()
+            maskRedoStack.clear()
+        }
+        if (panel == OptionPanelType.SHADOW) {
+            shadowUndoStack.clear()
+            shadowRedoStack.clear()
         }
         val speedTarget = layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
         val initSpeedCategory = when {
@@ -1867,6 +1960,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Emboss & Deboss + 3D Depth Effect Option Panel ----
 
     fun selectDraftEffect(style: EmbossStyle) {
+        if (_uiState.value.draftEffect.style != style) pushEffectUndoSnapshot()
         _uiState.update { st ->
             val keepDepth = if (st.draftEffect.style == style) {
                 st.draftEffect.depth
@@ -1880,6 +1974,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 isEffectSettingsOpen = true
             )
         }
+        refreshHistoryFlags()
     }
 
     fun updateDraftEffectDepth(depth: Float) {
@@ -1890,6 +1985,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectDraftDepthEffect(type: DepthEffectType) {
+        if (_uiState.value.draftDepthEffect.type != type) pushEffectUndoSnapshot()
         _uiState.update { st ->
             val next = if (st.draftDepthEffect.type == type) {
                 st.draftDepthEffect
@@ -1908,6 +2004,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 isEffectSettingsOpen = true
             )
         }
+        refreshHistoryFlags()
     }
 
     fun updateDraftDepthValue(depth: Float) {
@@ -1935,6 +2032,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectDraftUnifiedEffect(type: UnifiedEffectType) {
+        if (_uiState.value.draftUnifiedEffect.type != type) pushEffectUndoSnapshot()
         _uiState.update { st ->
             val next = if (st.draftUnifiedEffect.type == type) {
                 st.draftUnifiedEffect
@@ -1952,6 +2050,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 isEffectSettingsOpen = true
             )
         }
+        refreshHistoryFlags()
     }
 
     fun updateDraftUnifiedEffectIntensity(intensity: Float) {
@@ -1968,6 +2067,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearDraftEffect() {
+        pushEffectUndoSnapshot()
         _uiState.update {
             it.copy(
                 draftEffect = EmbossEffectData(style = null, depth = EmbossEffectData.DEFAULT_DEPTH),
@@ -1976,6 +2076,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 isEffectSettingsOpen = false
             )
         }
+        refreshHistoryFlags()
     }
 
     fun commitUnifiedEffectAndClose(finalUnifiedEffect: UnifiedEffectData) {
@@ -2077,6 +2178,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetActiveShadowEffect() {
+        pushShadowUndoSnapshot()
         _uiState.update { state ->
             val updated = when (state.shadowTab) {
                 ShadowToolTab.STROKE -> state.draftShadow.copy(stroke = StrokeEffectData())
@@ -2085,6 +2187,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.copy(draftShadow = updated)
         }
+        refreshHistoryFlags()
     }
 
     // ---- Drawing Panel Live Controls ----
@@ -2656,6 +2759,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun selectMaskShape(shape: LayerMaskShape) {
         val state = _uiState.value
         val current = state.draftMask.withCommittedSynced()
+        if (current.shape != shape || shape == LayerMaskShape.NONE) {
+            pushMaskUndoSnapshot()
+        }
         val committed = current.committedMasks()
 
         if (shape == LayerMaskShape.NONE) {
@@ -2684,6 +2790,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     maskAutoFitMessage = null
                 )
             }
+            refreshHistoryFlags()
             return
         }
 
@@ -2700,6 +2807,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     maskAutoFitMessage = null
                 )
             }
+            refreshHistoryFlags()
             return
         }
 
@@ -2720,6 +2828,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (shouldAutoFit) {
             runMaskAutoFit(shape)
         }
+        refreshHistoryFlags()
     }
 
     fun triggerMaskAutoFit() {
@@ -2775,6 +2884,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleDraftMaskInvert() {
+        if (_uiState.value.draftMask.canAdjustActiveMask()) pushMaskUndoSnapshot()
         _uiState.update { state ->
             if (!state.draftMask.canAdjustActiveMask()) {
                 state
@@ -2786,6 +2896,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
+        refreshHistoryFlags()
     }
 
     fun updateDraftMaskFade(fade: Float) {

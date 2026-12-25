@@ -4,10 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.core.service.WorkspaceFocusLayout
 import com.example.core.service.WorkspaceFocusService
 import com.example.ui.theme.LocalS5Palette
@@ -30,13 +31,14 @@ import com.example.ui.theme.S5TimelineBg
 import com.example.ui.theme.S5TimelinePlayhead
 
 /**
- * Universal container frame connected to [WorkspaceFocusService] that wraps EVERY option panel.
+ * Universal zero-chrome container connected to [WorkspaceFocusService] wrapping EVERY option panel.
  *
- * Adds a solid, rigid horizontal Minus (—) drag rail at the very top of the panel:
+ * ZERO wasted header space: option panel content fills 100% from the very top edge,
+ * and the crisp Minus (—) bar sits FLUSH right on the top border (transparent overlay grab zone).
  * - Drag UP -> smoothly grows panel & shrinks canvas 1:1 until hard max limit.
  * - Drag DOWN -> smoothly shrinks panel & grows canvas 1:1 until hard floor.
- * - Release anywhere -> stays 100% locked there like a solid physical block (zero bounce/snap).
- * - Release all the way down at the floor -> cleanly closes the option panel.
+ * - Release anywhere -> stays strictly locked there like a solid physical block (zero bounce/snap).
+ * - Release all the way down at the floor -> cleanly closes & commits the option panel.
  */
 @Composable
 fun WorkspacePanelFrame(
@@ -54,20 +56,26 @@ fun WorkspacePanelFrame(
     val handleBarColor = if (focusService.isActivelyResizing) {
         S5TimelinePlayhead
     } else {
-        palette.textSecondary.copy(alpha = 0.65f)
+        palette.textSecondary.copy(alpha = 0.78f)
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .background(S5TimelineBg)
     ) {
-        // Universal rigid Minus (—) drag rail at the top of EVERY option panel
+        // Option panel content fills 100% height starting directly from top edge (NO wasted tab space!)
+        Box(modifier = Modifier.fillMaxSize()) {
+            content()
+        }
+
+        // Flush hairline + Minus (—) bar resting directly on the top edge (transparent overlay)
         Box(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(22.dp)
-                .background(palette.barSurface)
+                .height(16.dp)
+                .zIndex(15f)
                 .semantics { contentDescription = "Resize option panel" }
                 .pointerInput(focusService) {
                     awaitEachGesture {
@@ -75,7 +83,7 @@ fun WorkspacePanelFrame(
                         val startY = down.position.y
                         var startedDrag = false
                         var prevY = startY
-                        val slop = viewConfiguration.touchSlop * 0.45f
+                        val slop = viewConfiguration.touchSlop * 0.4f
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -123,33 +131,25 @@ fun WorkspacePanelFrame(
                     }
                 }
                 .testTag("option_panel_minus_handle"),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Crisp solid Minus (—) bar
+            // Subtle 0.5.dp top edge rule touching the panel directly
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(palette.divider)
+            )
+            // Solid Minus (—) bar sitting flush right against the top edge (zero extra space!)
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
                     .width(38.dp)
-                    .height(4.dp)
+                    .height(3.5.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(handleBarColor)
             )
-        }
-
-        // Subtle 1.dp divider separating handle rail from panel header/body
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(palette.divider)
-        )
-
-        // Actual option panel content (clipped cleanly during smooth shrink down to floor)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
-            content()
         }
     }
 }

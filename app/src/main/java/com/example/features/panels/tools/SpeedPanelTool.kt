@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -126,8 +128,9 @@ fun SpeedPanelBody(
         modifier = Modifier
             .fillMaxSize()
             .background(SpeedPanelBg)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .verticalScroll(rememberScrollState())
+            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Top status bar: OrigDur -> NewDur on left | [Speed | Time] mode tabs on right (Curve tab)
         Row(
@@ -210,12 +213,11 @@ fun SpeedPanelBody(
             }
         }
 
-        // Main content area for the selected tab
+        // Main content area at its FULL natural height (never squished or pancaked!)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .padding(vertical = 4.dp),
+                .padding(vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
             when (speedMode) {
@@ -238,7 +240,7 @@ fun SpeedPanelBody(
                             testTag = "speed_regular_ruler",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(106.dp)
+                                .height(112.dp)
                         )
                     }
                 }
@@ -255,7 +257,9 @@ fun SpeedPanelBody(
                             onUpdateCurve = onUpdateSpeedCurve,
                             onSelectPreset = onSelectSpeedPreset,
                             onBeginCurveEdit = onBeginCurveEdit,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
                         )
                     } else {
                         ClipSpeedGraphView(
@@ -268,7 +272,9 @@ fun SpeedPanelBody(
                             onUpdateCurve = onUpdateSpeedCurve,
                             onSelectPreset = onSelectSpeedPreset,
                             onBeginCurveEdit = onBeginCurveEdit,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(176.dp)
                         )
                     }
                 }

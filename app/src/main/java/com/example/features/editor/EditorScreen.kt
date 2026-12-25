@@ -282,10 +282,17 @@ fun EditorScreen(
             }
             isEffectModeActive && state.isEffectSettingsOpen -> viewModel.backToEffectGallery()
             state.editorMode == EditorMode.OPTION_PANEL -> {
-                unifiedEffectsViewModel.clearPreview()
-                depthPreviewViewModel.clearPreview()
-                embossPreviewViewModel.clearPreview()
-                viewModel.closeOptionPanel(false)
+                if (state.activeOptionPanel == OptionPanelType.EFFECT) {
+                    unifiedEffectsViewModel.cancelPreviewJobOnly()
+                    depthPreviewViewModel.cancelPreviewJobOnly()
+                    embossPreviewViewModel.cancelPreviewJobOnly()
+                    viewModel.closeOptionPanel(applyChanges = true)
+                    unifiedEffectsViewModel.clearPreview()
+                    depthPreviewViewModel.clearPreview()
+                    embossPreviewViewModel.clearPreview()
+                } else {
+                    viewModel.closeOptionPanel(applyChanges = true)
+                }
             }
             state.isFullscreenPreview -> viewModel.toggleFullscreenPreview()
             else -> viewModel.goHome()
@@ -512,11 +519,16 @@ fun EditorScreen(
                             val activePanel = state.activeOptionPanel
                             val onCollapseClosePanel: () -> Unit = {
                                 if (activePanel == OptionPanelType.EFFECT) {
+                                    unifiedEffectsViewModel.cancelPreviewJobOnly()
+                                    depthPreviewViewModel.cancelPreviewJobOnly()
+                                    embossPreviewViewModel.cancelPreviewJobOnly()
+                                    viewModel.closeOptionPanel(applyChanges = true)
                                     unifiedEffectsViewModel.clearPreview()
                                     depthPreviewViewModel.clearPreview()
                                     embossPreviewViewModel.clearPreview()
+                                } else {
+                                    viewModel.closeOptionPanel(applyChanges = true)
                                 }
-                                viewModel.closeOptionPanel(applyChanges = false)
                             }
                             // Focused Single-Layer Timeline Strip pinned directly above EVERY option panel
                             TimelineBarSection(
@@ -907,7 +919,7 @@ fun EditorScreen(
                         selectedLayerId = state.selectedLayerId,
                         normalCanvasFraction = state.splitterFraction
                     ),
-                    onCollapseClose = { viewModel.closeOptionPanel(applyChanges = false) },
+                    onCollapseClose = { viewModel.closeOptionPanel(applyChanges = true) },
                     modifier = Modifier.fillMaxSize()
                 ) {
                     OptionPanelSection(

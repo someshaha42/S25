@@ -110,7 +110,7 @@ fun DrawingPanelBody(
                     .fillMaxHeight()
                     .systemGestureExclusion()
             ) {
-                // Top Mini Action Bar: Undo | Redo | Eyedropper | Scale & Stabilizer | Mask Cut | Drawing Styles
+                // Top Mini Action Bar: Scale & Stabilizer | Mask Cut | Drawing Styles (Undo/Redo unified in main Control Bar)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -120,22 +120,6 @@ fun DrawingPanelBody(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    TopActionIcon(
-                        icon = Icons.AutoMirrored.Rounded.Undo,
-                        desc = "Undo stroke",
-                        enabled = drawingState.undoStack.isNotEmpty(),
-                        active = false,
-                        testTag = "drawing_undo",
-                        onClick = onUndo
-                    )
-                    TopActionIcon(
-                        icon = Icons.AutoMirrored.Rounded.Redo,
-                        desc = "Redo stroke",
-                        enabled = drawingState.redoStack.isNotEmpty(),
-                        active = false,
-                        testTag = "drawing_redo",
-                        onClick = onRedo
-                    )
                     TopActionIcon(
                         icon = Icons.Rounded.Straighten,
                         desc = "Scale and Stabilizer",
