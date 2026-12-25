@@ -92,14 +92,12 @@ import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
 import com.example.core.model.ProjectPanelMode
 import com.example.core.model.TransformState
-import com.example.core.service.TimelineTrackingService
+import com.example.core.service.WorkspaceFocusService
 import kotlin.math.roundToInt
 import com.example.features.audiofx.EraserMaskScreen
 import com.example.features.editor.tools.BottomToolItem
-import com.example.features.editor.tools.CurveGraphToolButton
 import com.example.features.editor.tools.DeleteLayerToolButton
 import com.example.features.editor.tools.FullscreenPlayerOverlay
-import com.example.features.editor.tools.KeyframeToolButton
 import com.example.features.editor.tools.PlayPauseToolButton
 import com.example.features.editor.tools.RedoToolButton
 import com.example.features.editor.tools.SplitClipToolButton
@@ -124,6 +122,7 @@ fun EditorScreen(
     val palette = LocalS5Palette.current
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
     val canvasGestureBridge = rememberCanvasGestureBridge()
+    val focusService = remember { WorkspaceFocusService() }
     var rootLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var maskPreviewBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var maskOptionPanelBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
@@ -346,11 +345,20 @@ fun EditorScreen(
                     .weight(1f)
                     .onSizeChanged { workspaceHeightPx = it.height.toFloat().coerceAtLeast(1f) }
             ) {
-                val isOptionMode = state.editorMode == EditorMode.OPTION_PANEL
-                val canvasWeight = when {
-                    state.isFullscreenPreview -> 1f
-                    isOptionMode -> state.optionSplitterFraction.coerceIn(0.28f, 0.64f)
-                    else -> state.splitterFraction.coerceIn(0.28f, 0.78f)
+                val isOptionMode = state.editorMode == EditorMode.OPTION_PANEL && state.activeOptionPanel != null
+                focusService.syncMode(state.editorMode, state.activeOptionPanel)
+                val workspaceHeightDp = with(density) { workspaceHeightPx.toDp().value }.coerceAtLeast(320f)
+                val focusLayout = focusService.computeLayout(
+                    workspaceHeightDp = workspaceHeightDp,
+                    editorMode = state.editorMode,
+                    activeOptionPanel = state.activeOptionPanel,
+                    selectedLayerId = state.selectedLayerId,
+                    normalCanvasFraction = state.splitterFraction
+                )
+                val canvasModifier = when {
+                    state.isFullscreenPreview -> Modifier.fillMaxWidth().weight(1f)
+                    focusLayout.isFocusActive -> Modifier.fillMaxWidth().height(focusLayout.canvasHeightDp.dp)
+                    else -> Modifier.fillMaxWidth().weight(state.splitterFraction.coerceIn(0.28f, 0.78f))
                 }
 
                 // BAR 2 — CANVAS BAR
@@ -427,19 +435,28 @@ fun EditorScreen(
                     onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
                     gestureBridge = canvasGestureBridge,
                     onPreviewBoundsChanged = { maskPreviewBoundsInRoot = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(canvasWeight)
+                    modifier = canvasModifier
                 )
 
                 if (!state.isFullscreenPreview) {
-                    // Lower workspace: Control Bar sits cleanly right under Canvas (no splitter line or gap).
+                    // Lower workspace: Control Bar sits cleanly right under Canvas.
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight((1f - canvasWeight).coerceAtLeast(0.22f))
+                            .then(
+                                if (focusLayout.isFocusActive) {
+                                    Modifier.height(
+                                        (focusLayout.controlBarHeightDp +
+                                            focusLayout.focusedStripHeightDp +
+                                            focusLayout.panelHeightDp).dp
+                                    )
+                                } else {
+                                    Modifier.weight((1f - state.splitterFraction.coerceIn(0.28f, 0.78f)).coerceAtLeast(0.22f))
+                                }
+                            )
                     ) {
-                        // BAR 3 — SINGLE-LINE CONTROL BAR: Undo, Redo, Delete | [ Play/Fullscreen | Stretch ] | Split, Keyframe, Curve Graph
+                        // BAR 3 — CLEAN CONTROL BAR: Undo, Redo, Delete | [ Play/Fullscreen | Stretch ] | Split
+                        // (Keyframe & Keyframe Graph moved into fixed floating pill right beside the selected layer!)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -480,22 +497,6 @@ fun EditorScreen(
                                     onClick = { viewModel.splitSelectedLayerAtPlayhead() },
                                     modifier = Modifier.weight(1f)
                                 )
-                                val selectedTrackAtPlayhead = project.keyframeTracks[state.selectedLayerId]
-                                val kfTouchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
-                                val isAtExistingKeyframe = TimelineTrackingService.findKeyframeAt(
-                                    selectedTrackAtPlayhead,
-                                    state.playback.currentTimeUs,
-                                    kfTouchToleranceUs
-                                ) != null
-                                KeyframeToolButton(
-                                    isRemoveMode = isAtExistingKeyframe,
-                                    onClick = { viewModel.addOrUpdateKeyframeAtPlayhead() },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                CurveGraphToolButton(
-                                    onClick = { viewModel.openCurveGraphEditor() },
-                                    modifier = Modifier.weight(1f)
-                                )
                             }
 
                             Box(
@@ -507,22 +508,89 @@ fun EditorScreen(
                             )
                         }
 
-                        if (isOptionMode && state.activeOptionPanel != null) {
-                            if (state.activeOptionPanel == OptionPanelType.MASK) {
+                        if (focusLayout.isFocusActive && state.activeOptionPanel != null) {
+                            val activePanel = state.activeOptionPanel
+                            val onCollapseClosePanel: () -> Unit = {
+                                if (activePanel == OptionPanelType.EFFECT) {
+                                    unifiedEffectsViewModel.clearPreview()
+                                    depthPreviewViewModel.clearPreview()
+                                    embossPreviewViewModel.clearPreview()
+                                }
+                                viewModel.closeOptionPanel(applyChanges = false)
+                            }
+                            // Focused Single-Layer Timeline Strip pinned directly above EVERY option panel
+                            TimelineBarSection(
+                                project = displayProject,
+                                selectedLayerId = state.selectedLayerId,
+                                currentTimeUs = state.playback.currentTimeUs,
+                                pxPerSec = state.timelineZoomPxPerSec,
+                                isPlaying = state.playback.isPlaying,
+                                onScrubTo = { viewModel.scrubTo(it) },
+                                onZoomTimeline = { viewModel.zoomTimeline(it) },
+                                onZoomTimelineBounded = { factor, minZoom, maxZoom ->
+                                    viewModel.zoomTimeline(factor, minZoom, maxZoom)
+                                },
+                                onToggleSelectLayer = { viewModel.selectLayer(it, toggleIfSame = false) },
+                                onSelectLayer = { viewModel.selectLayer(it, toggleIfSame = false) },
+                                onDeselectAll = {},
+                                onBeginLayerDrag = { viewModel.beginTimelineLayerDrag() },
+                                onSetLayerStart = { id, startUs -> viewModel.setLayerStartTime(id, startUs) },
+                                onSetLayerRange = { id, startUs, durUs -> viewModel.setLayerRange(id, startUs, durUs) },
+                                onDropLayerOnTrackOrGap = { id, targetRow, insertAsNewRow, startUs, ripplePushFromUs ->
+                                    viewModel.dropLayerOnTrackOrGap(id, targetRow, insertAsNewRow, startUs, ripplePushFromUs)
+                                },
+                                onEndLayerDrag = { viewModel.endTimelineLayerDrag() },
+                                onPausePlayback = { viewModel.stopPlayback() },
+                                onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
+                                onToggleRowHidden = { viewModel.toggleTrackRowHidden(it) },
+                                onToggleRowLocked = { viewModel.toggleTrackRowLocked(it) },
+                                onToggleRowMuted = { viewModel.toggleTrackRowMuted(it) },
+                                onBeginKeyframeDrag = { viewModel.beginKeyframeDrag() },
+                                onMoveKeyframe = { layerId, kfId, newTimeUs ->
+                                    viewModel.moveKeyframeTimestamp(layerId, kfId, newTimeUs)
+                                },
+                                onEndKeyframeDrag = { viewModel.endKeyframeDrag() },
+                                speedScale = state.settings.timelineSpeedScale,
+                                sensitivity = state.settings.timelineSensitivity,
+                                touchResponseMs = state.settings.timelineTouchResponseMs,
+                                isFocusedSingleLayer = true,
+                                isCurveGraphActive = activePanel == OptionPanelType.CURVE_GRAPH,
+                                onAddOrRemoveKeyframe = { viewModel.addOrUpdateKeyframeAtPlayhead() },
+                                onOpenCurveGraph = {
+                                    if (activePanel == OptionPanelType.CURVE_GRAPH) {
+                                        viewModel.closeOptionPanel(applyChanges = false)
+                                    } else {
+                                        viewModel.openCurveGraphEditor()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(focusLayout.focusedStripHeightDp.dp)
+                            )
+
+                            if (activePanel == OptionPanelType.MASK) {
                                 // Reserve exact layout slot while the real Mask Option Panel renders
-                                // at root zIndex(20f) strictly above FloatingMaskOverlay (zIndex 10f).
+                                // inside WorkspacePanelFrame at root zIndex(20f) strictly above FloatingMaskOverlay.
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .weight(1f)
+                                        .height(focusLayout.panelHeightDp.dp)
                                         .onGloballyPositioned { coords ->
                                             maskOptionPanelBoundsInRoot = coords.boundsInRoot()
                                         }
                                 )
                             } else {
-                                // MODE 2 — OPTION PANEL (sits directly underneath the always-visible Control Bar)
+                                // UNIVERSAL PANEL FRAME: Minus (—) drag handle controls ALL option panels uniformly!
+                                WorkspacePanelFrame(
+                                    focusService = focusService,
+                                    layout = focusLayout,
+                                    onCollapseClose = onCollapseClosePanel,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(focusLayout.panelHeightDp.dp)
+                                ) {
                                 OptionPanelSection(
-                                    panel = state.activeOptionPanel,
+                                    panel = activePanel,
                                     state = state,
                                     onCancel = {
                                         if (state.activeOptionPanel == OptionPanelType.EFFECT && state.isEffectSettingsOpen) {
@@ -746,10 +814,9 @@ fun EditorScreen(
                                         depthPreviewViewModel.clearPreview()
                                         embossPreviewViewModel.clearPreview()
                                     },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                                }
                             }
                         } else {
                             // BAR 4 — TIMELINE BAR
@@ -787,6 +854,10 @@ fun EditorScreen(
                                 speedScale = state.settings.timelineSpeedScale,
                                 sensitivity = state.settings.timelineSensitivity,
                                 touchResponseMs = state.settings.timelineTouchResponseMs,
+                                isFocusedSingleLayer = false,
+                                isCurveGraphActive = false,
+                                onAddOrRemoveKeyframe = { viewModel.addOrUpdateKeyframeAtPlayhead() },
+                                onOpenCurveGraph = { viewModel.openCurveGraphEditor() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -827,28 +898,41 @@ fun EditorScreen(
                     .size(width = panelWidthDp, height = panelHeightDp)
                     .zIndex(20f)
             ) {
-                OptionPanelSection(
-                    panel = OptionPanelType.MASK,
-                    state = state,
-                    onCancel = { viewModel.closeOptionPanel(applyChanges = false) },
-                    onApply = { viewModel.closeOptionPanel(applyChanges = true) },
-                    onUpdateFade = { i, o -> viewModel.updateDraftFade(i, o) },
-                    onUpdateFilter = { viewModel.updateDraftFilter(it) },
-                    onUpdateCrop = { viewModel.updateDraftCrop(it) },
-                    onUpdateText = { viewModel.updateDraftText(it) },
-                    onUpdateVolume = { viewModel.updateDraftVolume(it) },
-                    onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
-                    onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
-                    onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
-                    onToggleEyedropper = { viewModel.toggleEyedropper() },
-                    onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
-                    onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
-                    onSelectMaskShape = { viewModel.selectMaskShape(it) },
-                    onToggleMaskInvert = { viewModel.toggleDraftMaskInvert() },
-                    onUpdateMaskFade = { viewModel.updateDraftMaskFade(it) },
-                    onTriggerMaskAutoFit = { viewModel.triggerMaskAutoFit() },
+                WorkspacePanelFrame(
+                    focusService = focusService,
+                    layout = focusService.computeLayout(
+                        workspaceHeightDp = with(density) { workspaceHeightPx.toDp().value }.coerceAtLeast(320f),
+                        editorMode = state.editorMode,
+                        activeOptionPanel = state.activeOptionPanel,
+                        selectedLayerId = state.selectedLayerId,
+                        normalCanvasFraction = state.splitterFraction
+                    ),
+                    onCollapseClose = { viewModel.closeOptionPanel(applyChanges = false) },
                     modifier = Modifier.fillMaxSize()
-                )
+                ) {
+                    OptionPanelSection(
+                        panel = OptionPanelType.MASK,
+                        state = state,
+                        onCancel = { viewModel.closeOptionPanel(applyChanges = false) },
+                        onApply = { viewModel.closeOptionPanel(applyChanges = true) },
+                        onUpdateFade = { i, o -> viewModel.updateDraftFade(i, o) },
+                        onUpdateFilter = { viewModel.updateDraftFilter(it) },
+                        onUpdateCrop = { viewModel.updateDraftCrop(it) },
+                        onUpdateText = { viewModel.updateDraftText(it) },
+                        onUpdateVolume = { viewModel.updateDraftVolume(it) },
+                        onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
+                        onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
+                        onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
+                        onToggleEyedropper = { viewModel.toggleEyedropper() },
+                        onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
+                        onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
+                        onSelectMaskShape = { viewModel.selectMaskShape(it) },
+                        onToggleMaskInvert = { viewModel.toggleDraftMaskInvert() },
+                        onUpdateMaskFade = { viewModel.updateDraftMaskFade(it) },
+                        onTriggerMaskAutoFit = { viewModel.triggerMaskAutoFit() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 

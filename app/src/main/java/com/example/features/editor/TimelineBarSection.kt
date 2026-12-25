@@ -89,7 +89,9 @@ import com.example.core.model.EditorProject
 import com.example.core.model.LayerType
 import com.example.core.model.formatShortTimeUs
 import com.example.core.service.TimelineTrackingService
+import com.example.features.editor.tools.CurveGraphGlyph
 import com.example.features.editor.tools.KeyframeDiamondMarker
+import com.example.features.editor.tools.KeyframePlusGlyph
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
@@ -166,6 +168,10 @@ fun TimelineBarSection(
     speedScale: Float = 1.0f,
     sensitivity: Float = 1.0f,
     touchResponseMs: Int = DEFAULT_TOUCH_RESPONSE_MS,
+    isFocusedSingleLayer: Boolean = false,
+    isCurveGraphActive: Boolean = false,
+    onAddOrRemoveKeyframe: () -> Unit = {},
+    onOpenCurveGraph: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -381,9 +387,16 @@ fun TimelineBarSection(
         }
     }
 
-    // Group non-overlapping clips sharing the same trackIndex onto the SAME visual row
-    val trackRows = remember(project.layers) {
-        groupLayersIntoRows(project.layers)
+    // Group non-overlapping clips sharing the same trackIndex onto the SAME visual row.
+    // In focused option-panel mode, isolate ONLY the selected layer pinned at the top!
+    val trackRows = remember(project.layers, isFocusedSingleLayer, selectedLayerId) {
+        if (isFocusedSingleLayer) {
+            val focused = selectedLayerId?.let { id -> project.layers.firstOrNull { it.id == id } }
+                ?: project.layers.maxByOrNull { it.trackIndex }
+            if (focused != null) listOf(listOf(focused)) else emptyList()
+        } else {
+            groupLayersIntoRows(project.layers)
+        }
     }
 
     val rulerLabelStyle = remember {
@@ -469,9 +482,9 @@ fun TimelineBarSection(
         val trackHeight = TRACK_HEIGHT_DP
         val trackSpacing = TRACK_SPACING_DP
         val rowStepDp = trackHeight + trackSpacing
-        val rulerHeight = RULER_HEIGHT_DP
-        val rulerToTracksGap = RULER_TO_TRACKS_GAP_DP
-        val tracksInnerBottomPad = 88.dp
+        val rulerHeight = if (isFocusedSingleLayer) 22.dp else RULER_HEIGHT_DP
+        val rulerToTracksGap = if (isFocusedSingleLayer) 4.dp else RULER_TO_TRACKS_GAP_DP
+        val tracksInnerBottomPad = if (isFocusedSingleLayer) 8.dp else 88.dp
 
         val rowStepPx = with(density) { rowStepDp.toPx() }
         val trackHeightPx = with(density) { trackHeight.toPx() }
@@ -578,7 +591,7 @@ fun TimelineBarSection(
                                     .fillMaxWidth()
                                     .weight(1f)
                             ) {
-                                val needsVerticalScroll = (totalTracksHeight + tracksInnerBottomPad) > maxHeight
+                                val needsVerticalScroll = !isFocusedSingleLayer && (totalTracksHeight + tracksInnerBottomPad) > maxHeight
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -938,14 +951,20 @@ fun TimelineBarSection(
                                                                                     }
 
                                                                                     // Grounded discrete lane-locking with horizontal dominance lock & gap hysteresis
-                                                                                    val rowsNow = groupLayersIntoRows(latestProject.layers)
-                                                                                    val rowCount = rowsNow.size.coerceAtLeast(1)
-                                                                                    if (!verticalUnlocked && !horizontalLocked && abs(totalDxPx) >= horizontalDominancePx && abs(rawDyPx) < verticalUnlockPx * 0.45f) {
-                                                                                        horizontalLocked = true
+                                                                                    val rowsNow = if (isFocusedSingleLayer) {
+                                                                                        trackRows
+                                                                                    } else {
+                                                                                        groupLayersIntoRows(latestProject.layers)
                                                                                     }
-                                                                                    val effectiveUnlockPx = if (horizontalLocked) verticalUnlockPx * 1.35f else verticalUnlockPx
-                                                                                    if (!verticalUnlocked && abs(rawDyPx) >= effectiveUnlockPx) {
-                                                                                        verticalUnlocked = true
+                                                                                    val rowCount = rowsNow.size.coerceAtLeast(1)
+                                                                                    if (!isFocusedSingleLayer) {
+                                                                                        if (!verticalUnlocked && !horizontalLocked && abs(totalDxPx) >= horizontalDominancePx && abs(rawDyPx) < verticalUnlockPx * 0.45f) {
+                                                                                            horizontalLocked = true
+                                                                                        }
+                                                                                        val effectiveUnlockPx = if (horizontalLocked) verticalUnlockPx * 1.35f else verticalUnlockPx
+                                                                                        if (!verticalUnlocked && abs(rawDyPx) >= effectiveUnlockPx) {
+                                                                                            verticalUnlocked = true
+                                                                                        }
                                                                                     }
                                                                                     val nextSnappedOffsetY: Float
                                                                                     val newGapIdx: Int?
@@ -1466,9 +1485,10 @@ fun TimelineBarSection(
             )
         }
 
-        // Left-Rail Row Controls (Eye / Mute) aligned strictly with uniform 36.dp rows & 12.dp gaps
-        val railScrollOffsetDp = with(density) { vScroll.value.toDp() }
+        // Left-Rail Row Controls (Eye / Mute) — hidden in focused single-layer mode to keep layer strip clean
+        val railScrollOffsetDp = if (isFocusedSingleLayer) 0.dp else with(density) { vScroll.value.toDp() }
         val railWidth = 60.dp
+        if (!isFocusedSingleLayer) {
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -1542,6 +1562,7 @@ fun TimelineBarSection(
                 }
             }
         }
+        }
 
         // FIXED CENTER PLAYHEAD — crisp 1.5.dp solid pure white vertical line
         Box(
@@ -1587,6 +1608,96 @@ fun TimelineBarSection(
                         }
                     }
                 }
+            }
+        }
+
+        // FIXED FLOATING KEYFRAME + CURVE GRAPH PILL — anchored stationary right beside the selected layer row
+        val activeSelectedLayerId = if (isFocusedSingleLayer) {
+            selectedLayerId ?: trackRows.firstOrNull()?.firstOrNull()?.id
+        } else {
+            selectedLayerId
+        }
+        val selectedRowIdx = if (activeSelectedLayerId != null) {
+            trackRows.indexOfFirst { row -> row.any { it.id == activeSelectedLayerId } }
+        } else -1
+
+        if (selectedRowIdx >= 0 && activeSelectedLayerId != null) {
+            val selectedKfTrack = project.keyframeTracks[activeSelectedLayerId]
+            val isAtExistingKf = TimelineTrackingService.findKeyframeAt(
+                selectedKfTrack,
+                currentTimeUs,
+                overlayTouchToleranceUs
+            ) != null
+            val floatingRowY = rulerHeight + rulerToTracksGap + (rowStepDp * selectedRowIdx) - railScrollOffsetDp
+            val pillHeight = trackHeight
+
+            if (floatingRowY >= rulerHeight - 2.dp && floatingRowY <= maxHeight) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 8.dp)
+                    .offset(y = floatingRowY)
+                    .zIndex(26f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(pillHeight)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(S5TimelineBg.copy(alpha = 0.94f))
+                        .border(1.dp, S5TimelineClipBorder.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Add / Remove Keyframe Diamond
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = pillHeight)
+                            .clickable {
+                                latestOnPausePlayback()
+                                onAddOrRemoveKeyframe()
+                            }
+                            .testTag("floating_keyframe_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        KeyframePlusGlyph(
+                            color = S5TimelineTimerCurrent,
+                            isRemoveMode = isAtExistingKf,
+                            modifier = if (isAtExistingKf) {
+                                Modifier.size(width = 21.dp, height = 21.dp)
+                            } else {
+                                Modifier.size(width = 18.dp, height = 20.dp)
+                            }
+                        )
+                    }
+
+                    // Hairline separator
+                    Box(
+                        modifier = Modifier
+                            .width(0.8.dp)
+                            .height(18.dp)
+                            .background(S5TimelineClipBorder.copy(alpha = 0.35f))
+                    )
+
+                    // Keyframe Curve / Graph Easing toggle
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = pillHeight)
+                            .background(
+                                if (isCurveGraphActive) S5TimelineSelection else Color.Transparent
+                            )
+                            .clickable {
+                                latestOnPausePlayback()
+                                onOpenCurveGraph()
+                            }
+                            .testTag("floating_curve_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CurveGraphGlyph(
+                            color = if (isCurveGraphActive) S5TimelineBg else S5TimelineTimerCurrent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
             }
         }
     }
