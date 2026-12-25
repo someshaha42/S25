@@ -74,13 +74,13 @@ import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import kotlin.math.roundToInt
 
-internal val DrawPanelBg = Color(0xFF1F232A)
-internal val DrawRailBg = Color(0xFF171A20)
-internal val DrawControlBg = Color(0xFF2B303A)
-internal val DrawAccent = Color(0xFFEF6C44)
-internal val DrawTextPrimary = Color(0xFFF3F5F8)
-internal val DrawTextMuted = Color(0xFFAEB6C4)
-private val DrawPreviewCardBg = Color(0xFF12151B)
+internal val DrawPanelBg = com.example.ui.theme.S5NavySurface
+internal val DrawRailBg = com.example.ui.theme.S5NavyBar
+internal val DrawControlBg = com.example.ui.theme.S5NavyElevated
+internal val DrawAccent = com.example.ui.theme.S5AccentBlue
+internal val DrawTextPrimary = com.example.ui.theme.S5SoftWhite
+internal val DrawTextMuted = com.example.ui.theme.S5TextSecondary
+private val DrawPreviewCardBg = com.example.ui.theme.S5NavyRecessed
 
 /**
  * Clean thin-track custom horizontal slider with coral-orange active fill and circular white thumb.

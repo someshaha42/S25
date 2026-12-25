@@ -1769,7 +1769,7 @@ fun TimelineBarSection(
                         contentAlignment = Alignment.Center
                     ) {
                         CurveGraphGlyph(
-                            color = if (isCurveGraphActive) S5TimelineReorderGold else S5TimelineTimerCurrent.copy(alpha = 0.90f),
+                            color = if (isCurveGraphActive) com.example.ui.theme.S5AccentBlueBright else S5TimelineTimerCurrent.copy(alpha = 0.90f),
                             modifier = Modifier.size(17.dp)
                         )
                     }

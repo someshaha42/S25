@@ -152,7 +152,7 @@ fun SpeedPanelBody(
                     ) {
                         Text(
                             text = ClipSpeedCurveService.formatDuration(originalDurationSec),
-                            color = Color(0xFFE5E7EB),
+                            color = com.example.ui.theme.S5SoftWhite,
                             fontFamily = JetBrainsMonoFont,
                             fontWeight = FontWeight.Medium,
                             fontSize = 11.5.sp,
@@ -167,7 +167,7 @@ fun SpeedPanelBody(
                         )
                         Text(
                             text = ClipSpeedCurveService.formatDuration(effectiveDurationSec),
-                            color = if (hasDurationChanged) SpeedPanelAccentPink else Color(0xFFE5E7EB),
+                            color = if (hasDurationChanged) SpeedPanelAccentPink else com.example.ui.theme.S5SoftWhite,
                             fontFamily = JetBrainsMonoFont,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.5.sp,
@@ -348,9 +348,9 @@ fun SpeedPanelBody(
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = SpeedPanelAccentPink,
-                                    uncheckedThumbColor = Color(0xFFD1D5DB),
-                                    uncheckedTrackColor = Color(0xFF333642),
-                                    uncheckedBorderColor = Color.Transparent
+                                    uncheckedThumbColor = com.example.ui.theme.S5TextSecondary,
+                                    uncheckedTrackColor = com.example.ui.theme.S5NavyElevated,
+                                    uncheckedBorderColor = com.example.ui.theme.S5GlassBorder
                                 )
                             )
                         }

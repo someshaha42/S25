@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +45,9 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.model.EditorProject
 import com.example.core.model.formatShortTimeUs
+import com.example.ui.components.neumorphicPressScale
+import com.example.ui.components.neumorphicRecessed
+import com.example.ui.components.neumorphicSurface
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
@@ -52,7 +56,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Dedicated Project Card item & options menu (Rename / Duplicate / Delete) for the Home Screen.
+ * Modern Dark Neumorphic + Glassmorphic Project Card for the Home Screen.
  */
 @Composable
 fun ProjectCardItem(
@@ -67,33 +71,32 @@ fun ProjectCardItem(
 ) {
     val palette = LocalS5Palette.current
     var showMenu by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
     val dateFormat = remember { SimpleDateFormat("yyyy.MM.dd  a hh:mm", Locale.getDefault()) }
     val firstVisual = remember(project.layers) {
         project.layers.firstOrNull { it.mediaUri != null || it.useDemoArt }
     }
+    val cardShape = RoundedCornerShape(20.dp)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (isSelected) palette.cardElevated else palette.cardSurface)
-            .border(
-                width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) palette.selectionBorder else palette.borderSubtle,
-                shape = RoundedCornerShape(14.dp)
+            .neumorphicPressScale(interactionSource, pressedScale = 0.98f)
+            .neumorphicSurface(shape = cardShape, elevation = 6.dp, selected = isSelected)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
             )
-            .clickable(onClick = onClick)
             .padding(12.dp)
             .testTag("project_item_card"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Thumbnail square
+        // Recessed thumbnail frame
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(palette.cardElevated)
-                .border(1.dp, palette.divider, RoundedCornerShape(12.dp)),
+                .neumorphicRecessed(shape = RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
             when {
@@ -101,19 +104,19 @@ fun ProjectCardItem(
                     model = project.coverUri,
                     contentDescription = project.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
                 )
                 firstVisual?.mediaUri != null -> AsyncImage(
                     model = firstVisual.mediaUri,
                     contentDescription = project.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
                 )
                 firstVisual?.useDemoArt == true -> Image(
                     painter = painterResource(R.drawable.img_demo_scene),
                     contentDescription = project.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
                 )
             }
         }
@@ -142,7 +145,7 @@ fun ProjectCardItem(
                 Icon(
                     imageVector = Icons.Rounded.Smartphone,
                     contentDescription = null,
-                    tint = palette.textSecondary,
+                    tint = palette.accentBlueBright,
                     modifier = Modifier.size(14.dp)
                 )
                 Spacer(Modifier.width(4.dp))
@@ -159,33 +162,45 @@ fun ProjectCardItem(
             Icon(
                 imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                 contentDescription = if (isSelected) "Selected" else "Not selected",
-                tint = if (isSelected) palette.textPrimary else palette.textMuted,
+                tint = if (isSelected) palette.accentBlueBright else palette.textMuted,
                 modifier = Modifier.size(26.dp)
             )
         } else {
             Box {
                 IconButton(onClick = { showMenu = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = "Project options",
-                        tint = palette.textPrimary
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(palette.cardElevated.copy(alpha = 0.72f))
+                            .border(1.dp, palette.glassBorderBrush, RoundedCornerShape(11.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = "Project options",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
                 DropdownMenu(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false },
-                    modifier = Modifier.background(palette.cardElevated)
+                    modifier = Modifier
+                        .background(palette.cardSurface)
+                        .border(1.dp, palette.glassBorderBrush, RoundedCornerShape(12.dp))
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Rename", color = palette.textPrimary) },
+                        text = { Text("Rename", color = palette.textPrimary, fontFamily = InterFont) },
                         onClick = { showMenu = false; onRename() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Duplicate", color = palette.textPrimary) },
+                        text = { Text("Duplicate", color = palette.textPrimary, fontFamily = InterFont) },
                         onClick = { showMenu = false; onDuplicate() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete", color = palette.textPrimary) },
+                        text = { Text("Delete", color = palette.dangerRed, fontFamily = InterFont) },
                         onClick = { showMenu = false; onDelete() }
                     )
                 }

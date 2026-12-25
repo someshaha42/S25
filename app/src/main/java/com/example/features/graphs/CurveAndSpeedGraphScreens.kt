@@ -106,11 +106,11 @@ fun CurveGraphEditorOverlay(
 ) {
     BackHandler(onBack = onDismiss)
     val palette = LocalS5Palette.current
-    val graphOuterBg = Color(0xFF141820)
-    val graphCardBg = Color(0xFF1A1E26)
-    val graphGridLine = Color(0x16FFFFFF)
-    val graphRed = Color(0xFFFF2A1A)
-    val graphWhite = Color(0xFFF3F5F8)
+    val graphOuterBg = com.example.ui.theme.S5NavyBg
+    val graphCardBg = com.example.ui.theme.S5NavySurface
+    val graphGridLine = Color(0x1CFFFFFF)
+    val graphRed = com.example.ui.theme.S5AccentBlue
+    val graphWhite = com.example.ui.theme.S5SoftWhite
 
     var showPresets by remember { mutableStateOf(false) }
     var activeHandle by remember { mutableStateOf(0) } // 1 or 2

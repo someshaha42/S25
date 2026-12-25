@@ -50,10 +50,10 @@ import com.example.core.model.LayerMaskShape
 import com.example.ui.theme.InterFont
 import java.util.Locale
 
-private val MaskPanelBg = Color(0xFF141519)
-private val MaskPanelCapsule = Color(0xFF23252C)
-private val MaskIconInactive = Color(0xFF6B7280)
-private val MaskAccentGreen = Color(0xFF47E3B5)
+private val MaskPanelBg = com.example.ui.theme.S5NavyBg
+private val MaskPanelCapsule = com.example.ui.theme.S5NavySurface
+private val MaskIconInactive = com.example.ui.theme.S5TextMuted
+private val MaskAccentGreen = com.example.ui.theme.S5AccentBlue
 
 /**
  * Clean Mask Option Panel:

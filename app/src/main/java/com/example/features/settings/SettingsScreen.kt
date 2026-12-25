@@ -29,7 +29,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -48,11 +47,13 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.model.EditorSettings
 import com.example.core.model.ThemeMode
+import com.example.ui.components.NeumorphicIconCircleButton
+import com.example.ui.components.NeumorphicStatusPill
+import com.example.ui.components.navyAmbientBackdrop
+import com.example.ui.components.neumorphicSurface
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
-import com.example.ui.theme.S5Green
-import com.example.ui.theme.S5Red
 import kotlin.math.roundToInt
 
 @Composable
@@ -65,56 +66,63 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
     val palette = LocalS5Palette.current
     var showThemeMenu by remember { mutableStateOf(false) }
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = palette.onPrimaryAction,
+        activeTrackColor = palette.accentBlue,
+        inactiveTrackColor = palette.cardRecessed
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.backgroundBrush)
+            .navyAmbientBackdrop()
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
-        // Top bar
+        // Glassmorphic Top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.cd_close),
-                        tint = palette.textPrimary
-                    )
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                NeumorphicIconCircleButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.cd_close),
+                    onClick = onBack,
+                    visualSize = 38.dp,
+                    iconSize = 20.dp
+                )
                 Text(
                     text = stringResource(R.string.settings_title),
                     color = palette.textPrimary,
                     fontFamily = InterFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp
+                    fontSize = 21.sp,
+                    letterSpacing = (-0.2).sp
                 )
             }
-            IconButton(onClick = onResetSettings) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = stringResource(R.string.reset_setting),
-                    tint = palette.textPrimary
-                )
-            }
+            NeumorphicIconCircleButton(
+                icon = Icons.Rounded.Refresh,
+                contentDescription = stringResource(R.string.reset_setting),
+                onClick = onResetSettings,
+                visualSize = 38.dp,
+                iconSize = 19.dp
+            )
         }
 
-        // Settings Card
+        // Raised Neumorphic Settings Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState())
-                .clip(RoundedCornerShape(18.dp))
-                .background(palette.cardSurface)
-                .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
+                .neumorphicSurface(shape = RoundedCornerShape(22.dp), elevation = 8.dp)
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -128,169 +136,82 @@ fun SettingsScreen(
                     color = palette.textPrimary,
                     fontFamily = InterFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontSize = 17.sp
                 )
-                IconButton(onClick = onResetSettings) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = palette.textSecondary)
-                }
+                NeumorphicIconCircleButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.reset_setting),
+                    onClick = onResetSettings,
+                    visualSize = 34.dp,
+                    iconSize = 18.dp
+                )
             }
 
             HorizontalDivider(color = palette.divider)
 
-            // Object duration slider (default: 5.0s; applies to photos, drawings, text, and other non-video elements)
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.object_duration),
-                        color = palette.textPrimary,
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = "${"%.1f".format(settings.objectDurationSec)}s",
-                        color = S5Red,
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+            // Object duration slider
+            SettingsSliderSection(
+                title = stringResource(R.string.object_duration),
+                formattedValue = "${"%.1f".format(settings.objectDurationSec)}s",
+                value = settings.objectDurationSec.coerceIn(0.5f, 15f),
+                valueRange = 0.5f..15f,
+                sliderColors = sliderColors,
+                onValueChange = { raw ->
+                    val rounded = (raw * 10f).roundToInt() / 10f
+                    onUpdateSettings { it.copy(objectDurationSec = rounded.coerceIn(0.5f, 15f)) }
                 }
-                Slider(
-                    value = settings.objectDurationSec.coerceIn(0.5f, 15f),
-                    onValueChange = { raw ->
-                        val rounded = (raw * 10f).roundToInt() / 10f
-                        onUpdateSettings { it.copy(objectDurationSec = rounded.coerceIn(0.5f, 15f)) }
-                    },
-                    valueRange = 0.5f..15f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.textPrimary,
-                        activeTrackColor = palette.textPrimary,
-                        inactiveTrackColor = palette.borderSubtle
-                    )
-                )
-            }
+            )
 
             HorizontalDivider(color = palette.divider)
 
             // Timeline scroll & auto-scroll speed control
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.timeline_speed_label),
-                        color = palette.textPrimary,
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = "${"%.2f".format(settings.timelineSpeedScale.coerceIn(0.5f, 1.8f))}x",
-                        color = S5Red,
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+            SettingsSliderSection(
+                title = stringResource(R.string.timeline_speed_label),
+                formattedValue = "${"%.2f".format(settings.timelineSpeedScale.coerceIn(0.5f, 1.8f))}x",
+                value = settings.timelineSpeedScale.coerceIn(0.5f, 1.8f),
+                valueRange = 0.5f..1.8f,
+                sliderColors = sliderColors,
+                onValueChange = { raw ->
+                    val rounded = (raw * 20f).roundToInt() / 20f
+                    onUpdateSettings { it.copy(timelineSpeedScale = rounded.coerceIn(0.5f, 1.8f)) }
                 }
-                Slider(
-                    value = settings.timelineSpeedScale.coerceIn(0.5f, 1.8f),
-                    onValueChange = { raw ->
-                        val rounded = (raw * 20f).roundToInt() / 20f
-                        onUpdateSettings { it.copy(timelineSpeedScale = rounded.coerceIn(0.5f, 1.8f)) }
-                    },
-                    valueRange = 0.5f..1.8f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.textPrimary,
-                        activeTrackColor = palette.textPrimary,
-                        inactiveTrackColor = palette.borderSubtle
-                    )
-                )
-            }
+            )
 
             // Timeline zoom, snap, and lane-switch sensitivity control
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.timeline_sensitivity_label),
-                        color = palette.textPrimary,
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = "${"%.2f".format(settings.timelineSensitivity.coerceIn(0.5f, 1.8f))}x",
-                        color = S5Red,
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+            SettingsSliderSection(
+                title = stringResource(R.string.timeline_sensitivity_label),
+                formattedValue = "${"%.2f".format(settings.timelineSensitivity.coerceIn(0.5f, 1.8f))}x",
+                value = settings.timelineSensitivity.coerceIn(0.5f, 1.8f),
+                valueRange = 0.5f..1.8f,
+                sliderColors = sliderColors,
+                onValueChange = { raw ->
+                    val rounded = (raw * 20f).roundToInt() / 20f
+                    onUpdateSettings { it.copy(timelineSensitivity = rounded.coerceIn(0.5f, 1.8f)) }
                 }
-                Slider(
-                    value = settings.timelineSensitivity.coerceIn(0.5f, 1.8f),
-                    onValueChange = { raw ->
-                        val rounded = (raw * 20f).roundToInt() / 20f
-                        onUpdateSettings { it.copy(timelineSensitivity = rounded.coerceIn(0.5f, 1.8f)) }
-                    },
-                    valueRange = 0.5f..1.8f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.textPrimary,
-                        activeTrackColor = palette.textPrimary,
-                        inactiveTrackColor = palette.borderSubtle
-                    )
-                )
-            }
+            )
 
             // Clip grab / hold touch response time control
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.timeline_touch_response_label),
-                        color = palette.textPrimary,
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = "${settings.timelineTouchResponseMs.coerceIn(100, 300)}ms",
-                        color = S5Red,
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+            SettingsSliderSection(
+                title = stringResource(R.string.timeline_touch_response_label),
+                formattedValue = "${settings.timelineTouchResponseMs.coerceIn(100, 300)}ms",
+                value = settings.timelineTouchResponseMs.coerceIn(100, 300).toFloat(),
+                valueRange = 100f..300f,
+                sliderColors = sliderColors,
+                onValueChange = { raw ->
+                    val stepped = ((raw / 10f).roundToInt() * 10).coerceIn(100, 300)
+                    onUpdateSettings { it.copy(timelineTouchResponseMs = stepped) }
                 }
-                Slider(
-                    value = settings.timelineTouchResponseMs.coerceIn(100, 300).toFloat(),
-                    onValueChange = { raw ->
-                        val stepped = ((raw / 10f).roundToInt() * 10).coerceIn(100, 300)
-                        onUpdateSettings { it.copy(timelineTouchResponseMs = stepped) }
-                    },
-                    valueRange = 100f..300f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.textPrimary,
-                        activeTrackColor = palette.textPrimary,
-                        inactiveTrackColor = palette.borderSubtle
-                    )
-                )
-            }
+            )
 
             HorizontalDivider(color = palette.divider)
 
-            // Theme dropdown: Dark / Light / System Default
+            // Theme dropdown
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { showThemeMenu = true }
-                    .padding(vertical = 6.dp),
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -302,22 +223,26 @@ fun SettingsScreen(
                     fontSize = 15.sp
                 )
                 Box {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        NeumorphicStatusPill(
                             text = settings.themeMode.label,
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.SemiBold
+                            isAccent = true
                         )
                         Icon(
                             imageVector = Icons.Rounded.ArrowDropDown,
                             contentDescription = "Select theme",
-                            tint = palette.textPrimary
+                            tint = palette.accentBlueBright
                         )
                     }
                     DropdownMenu(
                         expanded = showThemeMenu,
                         onDismissRequest = { showThemeMenu = false },
-                        modifier = Modifier.background(palette.cardElevated)
+                        modifier = Modifier
+                            .background(palette.cardSurface)
+                            .border(1.dp, palette.glassBorderBrush, RoundedCornerShape(12.dp))
                     ) {
                         ThemeMode.entries.forEach { mode ->
                             DropdownMenuItem(
@@ -330,10 +255,14 @@ fun SettingsScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Check,
                                                 contentDescription = null,
-                                                tint = S5Green
+                                                tint = palette.successGreen
                                             )
                                         }
-                                        Text(mode.label, color = palette.textPrimary)
+                                        Text(
+                                            mode.label,
+                                            color = palette.textPrimary,
+                                            fontFamily = InterFont
+                                        )
                                     }
                                 },
                                 onClick = {
@@ -347,5 +276,43 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(4.dp))
         }
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun SettingsSliderSection(
+    title: String,
+    formattedValue: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    sliderColors: androidx.compose.material3.SliderColors,
+    onValueChange: (Float) -> Unit
+) {
+    val palette = LocalS5Palette.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontFamily = InterFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp
+            )
+            NeumorphicStatusPill(
+                text = formattedValue,
+                isAccent = true
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            colors = sliderColors
+        )
     }
 }

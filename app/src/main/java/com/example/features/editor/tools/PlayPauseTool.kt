@@ -70,13 +70,26 @@ fun PlayPauseToolButton(
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .size(width = 56.dp, height = 40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(palette.cardSurface.copy(alpha = 0.65f))
+                .size(width = 58.dp, height = 38.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(
+                    if (isPlaying) {
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(palette.accentBlueBright, palette.accentBlue, palette.accentBlueDeep)
+                        )
+                    } else {
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                androidx.compose.ui.graphics.Color(0xFF2A3956),
+                                androidx.compose.ui.graphics.Color(0xFF1D2940)
+                            )
+                        )
+                    }
+                )
                 .border(
                     width = 1.dp,
-                    color = palette.borderSubtle.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(12.dp)
+                    brush = if (isPlaying) palette.activeBorderBrush else palette.glassBorderBrush,
+                    shape = RoundedCornerShape(13.dp)
                 )
                 .indication(playInteraction, ripple(bounded = true))
                 .semantics {

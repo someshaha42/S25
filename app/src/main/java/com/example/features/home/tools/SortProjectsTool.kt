@@ -1,6 +1,7 @@
 package com.example.features.home.tools
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -46,9 +47,11 @@ fun SortProjectsControl(
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.cardSurface.copy(alpha = 0.72f))
+                .border(1.dp, palette.glassBorderBrush, RoundedCornerShape(12.dp))
                 .clickable { showSortMenu = true }
-                .padding(vertical = 8.dp, horizontal = 4.dp)
+                .padding(vertical = 8.dp, horizontal = 12.dp)
                 .testTag("home_sort_button"),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -57,24 +60,33 @@ fun SortProjectsControl(
                 color = palette.textPrimary,
                 fontFamily = InterFont,
                 fontWeight = FontWeight.Medium,
-                fontSize = 16.sp
+                fontSize = 14.sp
             )
             Spacer(Modifier.width(4.dp))
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = "Sort projects",
-                tint = palette.textPrimary,
-                modifier = Modifier.size(20.dp)
+                tint = palette.accentBlueBright,
+                modifier = Modifier.size(18.dp)
             )
         }
         DropdownMenu(
             expanded = showSortMenu,
             onDismissRequest = { showSortMenu = false },
-            modifier = Modifier.background(palette.cardElevated)
+            modifier = Modifier
+                .background(palette.cardSurface)
+                .border(1.dp, palette.glassBorderBrush, RoundedCornerShape(12.dp))
         ) {
             SortOrder.entries.forEach { order ->
                 DropdownMenuItem(
-                    text = { Text(order.label, color = palette.textPrimary) },
+                    text = {
+                        Text(
+                            order.label,
+                            color = if (order == sortOrder) palette.accentBlueBright else palette.textPrimary,
+                            fontFamily = InterFont,
+                            fontWeight = if (order == sortOrder) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    },
                     onClick = {
                         onChangeSort(order)
                         showSortMenu = false

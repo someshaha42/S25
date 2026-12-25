@@ -42,7 +42,7 @@ fun SelectProjectsControl(
                 Icon(
                     imageVector = Icons.Rounded.Delete,
                     contentDescription = "Delete selected projects",
-                    tint = palette.textPrimary
+                    tint = palette.dangerRed
                 )
             }
         }
@@ -53,10 +53,10 @@ fun SelectProjectsControl(
             Text(
                 text = if (isSelectionMode) stringResource(R.string.done_action)
                 else stringResource(R.string.select_action),
-                color = palette.textPrimary,
+                color = if (isSelectionMode) palette.accentBlueBright else palette.textPrimary,
                 fontFamily = InterFont,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp
+                fontSize = 15.sp
             )
         }
     }

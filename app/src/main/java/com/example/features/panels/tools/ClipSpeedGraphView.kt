@@ -58,13 +58,13 @@ import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-internal val SpeedPanelAccentPink = Color(0xFFFF2D6C)
-internal val SpeedPanelBg = Color(0xFF111216)
-internal val SpeedPanelSurface = Color(0xFF191A20)
-internal val SpeedPanelBorder = Color(0xFF2D303A)
-internal val SpeedPanelGrid = Color(0xFF353844)
-internal val SpeedPanelPillInactive = Color(0xFF24262E)
-internal val SpeedPanelTextMuted = Color(0xFF9CA3AF)
+internal val SpeedPanelAccentPink = com.example.ui.theme.S5AccentBlue
+internal val SpeedPanelBg = com.example.ui.theme.S5NavyBg
+internal val SpeedPanelSurface = com.example.ui.theme.S5NavySurface
+internal val SpeedPanelBorder = com.example.ui.theme.S5GlassBorder
+internal val SpeedPanelGrid = com.example.ui.theme.S5NavyDivider
+internal val SpeedPanelPillInactive = com.example.ui.theme.S5NavyElevated
+internal val SpeedPanelTextMuted = com.example.ui.theme.S5TextSecondary
 
 private val SPEED_GRID_TICKS = listOf(
     10.0 to "10x",
@@ -655,7 +655,7 @@ fun ClipSpeedGraphView(
                             .fillMaxWidth()
                             .height(48.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) Color(0xFF231820) else SpeedPanelSurface)
+                            .background(if (isSelected) com.example.ui.theme.S5AccentBlueSurface else SpeedPanelSurface)
                             .border(
                                 width = if (isSelected) 1.8.dp else 1.dp,
                                 color = if (isSelected) SpeedPanelAccentPink else SpeedPanelBorder,
@@ -721,7 +721,7 @@ fun ClipSpeedGraphView(
 
                             drawPath(
                                 path = path,
-                                color = if (isSelected) Color.White else Color(0xFFD5D9E2),
+                                color = if (isSelected) com.example.ui.theme.S5SoftWhite else com.example.ui.theme.S5TextSecondary,
                                 style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                             )
 

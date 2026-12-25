@@ -106,6 +106,8 @@ import com.example.features.graphs.SpeedGraphEditorScreen
 import com.example.features.panels.OptionPanelSection
 import com.example.features.panels.ProjectSettingsExportPanel
 import com.example.features.panels.tools.EmbossLayerSourceLoader
+import com.example.ui.components.navyAmbientBackdrop
+import com.example.ui.components.neumorphicSurface
 import com.example.ui.theme.LocalS5Palette
 
 /**
@@ -307,7 +309,7 @@ fun EditorScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.backgroundBrush)
+            .navyAmbientBackdrop()
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
             .imePadding()
@@ -464,7 +466,14 @@ fun EditorScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .background(palette.barSurface)
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        listOf(
+                                            androidx.compose.ui.graphics.Color(0xFF1A253C),
+                                            palette.barSurface
+                                        )
+                                    )
+                                )
                         ) {
                             Row(
                                 modifier = Modifier
@@ -500,6 +509,13 @@ fun EditorScreen(
                                 )
                             }
 
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(palette.glassHighlight)
+                            )
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -1015,7 +1031,17 @@ fun EditorScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(1.dp)
-                        .background(palette.divider)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(
+                                    androidx.compose.ui.graphics.Color.Transparent,
+                                    palette.glassHighlight,
+                                    palette.accentBlue.copy(alpha = 0.25f),
+                                    palette.glassHighlight,
+                                    androidx.compose.ui.graphics.Color.Transparent
+                                )
+                            )
+                        )
                 )
                 // Minimal 2-dot page indicator for horizontal swipe discovery
                 Row(
@@ -1030,10 +1056,10 @@ fun EditorScreen(
                         Box(
                             modifier = Modifier
                                 .height(3.dp)
-                                .width(if (active) 14.dp else 5.dp)
+                                .width(if (active) 16.dp else 5.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (active) palette.textPrimary else palette.textMuted.copy(alpha = 0.45f)
+                                    if (active) palette.accentBlue else palette.textMuted.copy(alpha = 0.45f)
                                 )
                         )
                     }
@@ -1193,10 +1219,8 @@ fun EditorScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = 62.dp)
                     .zIndex(32f)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.cardElevated)
-                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .neumorphicSurface(shape = RoundedCornerShape(18.dp), elevation = 10.dp, selected = true)
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
                     .testTag("color_picker_eyedropper_hint")
             ) {
                 Text(
@@ -1215,10 +1239,8 @@ fun EditorScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = 62.dp)
                     .zIndex(30f)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.cardElevated)
-                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .neumorphicSurface(shape = RoundedCornerShape(18.dp), elevation = 10.dp, alpha = 0.96f)
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
             ) {
                 Text(msg, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }

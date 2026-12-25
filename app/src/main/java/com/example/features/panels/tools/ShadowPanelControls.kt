@@ -244,9 +244,9 @@ internal fun ShadowInlineNumericKeypad(
     }
     fun confirm() = onConfirm((buffer.toFloatOrNull() ?: initialValue).coerceIn(min, max))
 
-    Column(modifier = Modifier.fillMaxSize().background(Color(0xFF1D2026)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = Modifier.fillMaxSize().background(com.example.ui.theme.S5NavySurface).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF121418)).border(1.dp, ShadowAccentOrange, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp),
+            modifier = Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(8.dp)).background(com.example.ui.theme.S5NavyRecessed).border(1.dp, ShadowAccentOrange, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -295,7 +295,7 @@ internal fun ShadowInlineNumericKeypad(
 
 @Composable
 private fun KeypadKey(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(modifier = modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(if (enabled) Color(0xFF2B2F37) else Color(0xFF22252B)).clickable(enabled = enabled, onClick = onClick).testTag("shadow_key_$text"), contentAlignment = Alignment.Center) {
+    Box(modifier = modifier.fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(if (enabled) com.example.ui.theme.S5NavyElevated else com.example.ui.theme.S5NavyRecessed).clickable(enabled = enabled, onClick = onClick).testTag("shadow_key_$text"), contentAlignment = Alignment.Center) {
         Text(text, color = if (enabled) ShadowTextPrimary else ShadowTextMuted.copy(alpha = 0.35f), fontFamily = JetBrainsMonoFont, fontWeight = FontWeight.Medium, fontSize = 14.sp)
     }
 }

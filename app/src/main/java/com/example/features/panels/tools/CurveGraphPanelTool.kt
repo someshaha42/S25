@@ -80,11 +80,11 @@ private fun boxFracYToProgress(fracY: Double): Double = when {
     else -> fracY
 }
 
-private val ValueGraphOuterBg = Color(0xFF141820)
-private val ValueGraphCardBg = Color(0xFF1A1E26)
-private val ValueGraphGridLine = Color(0x16FFFFFF)
-private val ValueGraphRed = Color(0xFFFF2A1A)
-private val ValueGraphWhite = Color(0xFFF3F5F8)
+private val ValueGraphOuterBg = com.example.ui.theme.S5NavyBg
+private val ValueGraphCardBg = com.example.ui.theme.S5NavySurface
+private val ValueGraphGridLine = Color(0x1CFFFFFF)
+private val ValueGraphRed = com.example.ui.theme.S5AccentBlue
+private val ValueGraphWhite = com.example.ui.theme.S5SoftWhite
 
 /**
  * Unified Keyframe "Value Graph" Option Panel:

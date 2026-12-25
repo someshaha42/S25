@@ -46,6 +46,10 @@ import com.example.features.home.tools.ProjectCardItem
 import com.example.features.home.tools.RenameProjectDialog
 import com.example.features.home.tools.SelectProjectsControl
 import com.example.features.home.tools.SortProjectsControl
+import com.example.ui.components.NeumorphicStatusPill
+import com.example.ui.components.navyAmbientBackdrop
+import com.example.ui.components.neumorphicRecessed
+import com.example.ui.components.neumorphicSurface
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
@@ -90,7 +94,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.backgroundBrush)
+            .navyAmbientBackdrop()
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
@@ -108,7 +112,8 @@ fun HomeScreen(
                     color = palette.textPrimary,
                     fontFamily = InterFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 24.sp
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.3).sp
                 )
                 HomeSettingsButton(onClick = onOpenSettings)
             }
@@ -124,17 +129,18 @@ fun HomeScreen(
                 }
                 Surface(
                     onClick = onOpenActiveExport,
-                    shape = RoundedCornerShape(14.dp),
-                    color = palette.cardElevated,
+                    shape = RoundedCornerShape(18.dp),
+                    color = androidx.compose.ui.graphics.Color.Transparent,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .neumorphicSurface(shape = RoundedCornerShape(18.dp), elevation = 6.dp, selected = true)
                         .testTag("home_active_export_banner")
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -149,28 +155,27 @@ fun HomeScreen(
                                 fontSize = 13.sp,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "View",
-                                color = palette.effectAccent,
-                                fontFamily = JetBrainsMonoFont,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
+                            NeumorphicStatusPill(
+                                text = if (activeExport is ExportState.Success) "Done" else "View",
+                                isSuccess = activeExport is ExportState.Success,
+                                isAccent = activeExport is ExportState.Running
                             )
                         }
                         if (activeExport is ExportState.Running) {
                             LinearProgressIndicator(
                                 progress = { state.exportProgress.coerceIn(0f, 1f) },
-                                color = palette.effectAccent,
-                                trackColor = palette.cardSurface,
+                                color = palette.accentBlue,
+                                trackColor = palette.cardRecessed,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .neumorphicRecessed(shape = RoundedCornerShape(3.dp), showBorder = false)
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
             }
 
             // Create New Project card tool

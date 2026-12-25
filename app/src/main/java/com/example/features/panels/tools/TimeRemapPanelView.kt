@@ -368,7 +368,7 @@ private fun TimeRemapPresetCard(
                 .fillMaxWidth()
                 .height(48.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (selected) Color(0xFF231820) else SpeedPanelSurface)
+                .background(if (selected) com.example.ui.theme.S5AccentBlueSurface else SpeedPanelSurface)
                 .border(
                     width = if (selected) 1.8.dp else 1.dp,
                     color = if (selected) SpeedPanelAccentPink else SpeedPanelBorder,

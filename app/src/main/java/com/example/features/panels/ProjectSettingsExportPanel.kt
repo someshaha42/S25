@@ -126,23 +126,23 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-private val ScreenBgTop = Color(0xFF0E141F)
-private val ScreenBgBottom = Color(0xFF090D15)
-private val TopBarBg = Color(0xFF101724)
-private val BottomBarBg = Color(0xFF111826)
-private val SectionCardBg = Color(0xFF171F2E)
-private val RowDivider = Color(0xFF253042)
-private val InlineEditorBg = Color(0xFF121926)
-private val ControlBg = Color(0xFF242F42)
-private val CardBorder = Color(0xFF2E3B50)
-private val AccentYellow = Color(0xFFFFD000)
-private val AccentOrange = Color(0xFFFF6B00)
-private val AccentGreen = Color(0xFF22C55E)
-private val AccentRed = Color(0xFFEF4444)
-private val TextLight = Color(0xFFF4F7FC)
-private val TextDim = Color(0xFFB3C0D4)
-private val TextMutedHex = Color(0xFF8392A8)
-private val DarkOnYellow = Color(0xFF111827)
+private val ScreenBgTop = com.example.ui.theme.S5NavyBgMid
+private val ScreenBgBottom = com.example.ui.theme.S5NavyDeep
+private val TopBarBg = com.example.ui.theme.S5NavyBar
+private val BottomBarBg = com.example.ui.theme.S5NavyBar
+private val SectionCardBg = com.example.ui.theme.S5NavySurface
+private val RowDivider = com.example.ui.theme.S5NavyDivider
+private val InlineEditorBg = com.example.ui.theme.S5NavyRecessed
+private val ControlBg = com.example.ui.theme.S5NavyElevated
+private val CardBorder = com.example.ui.theme.S5GlassBorder
+private val AccentYellow = com.example.ui.theme.S5AccentBlue
+private val AccentOrange = com.example.ui.theme.S5AccentBlueBright
+private val AccentGreen = com.example.ui.theme.S5SuccessGreen
+private val AccentRed = com.example.ui.theme.S5DangerRed
+private val TextLight = com.example.ui.theme.S5SoftWhite
+private val TextDim = com.example.ui.theme.S5TextSecondary
+private val TextMutedHex = com.example.ui.theme.S5TextMuted
+private val DarkOnYellow = com.example.ui.theme.S5OnAccentBlue
 
 private data class BackgroundSwatchSpec(
     val id: String,

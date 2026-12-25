@@ -62,15 +62,15 @@ import com.example.ui.theme.InterFont
 import com.example.ui.theme.LocalS5Palette
 import kotlin.math.roundToInt
 
-internal val ShadowPanelBackdrop = Color(0xFF474C57)
-internal val ShadowRailBg = Color(0xFF2B2F37)
-internal val ShadowActiveTabBg = Color(0xFF191C22)
-internal val ShadowControlBg = Color(0xFF23272E)
-internal val ShadowSegmentBg = Color(0xFF3A3F49)
-internal val ShadowAccentOrange = Color(0xFFEF6C44)
-internal val ShadowInactiveIcon = Color(0xFFDDE1E8)
-internal val ShadowTextPrimary = Color(0xFFF3F5F8)
-internal val ShadowTextMuted = Color(0xFFB4BCC8)
+internal val ShadowPanelBackdrop = com.example.ui.theme.S5NavySurface
+internal val ShadowRailBg = com.example.ui.theme.S5NavyRecessed
+internal val ShadowActiveTabBg = com.example.ui.theme.S5AccentBlueSurface
+internal val ShadowControlBg = com.example.ui.theme.S5NavyRecessed
+internal val ShadowSegmentBg = com.example.ui.theme.S5NavyElevated
+internal val ShadowAccentOrange = com.example.ui.theme.S5AccentBlue
+internal val ShadowInactiveIcon = com.example.ui.theme.S5TextSecondary
+internal val ShadowTextPrimary = com.example.ui.theme.S5SoftWhite
+internal val ShadowTextMuted = com.example.ui.theme.S5TextSecondary
 
 private enum class ShadowKeypadField(
     val label: String,

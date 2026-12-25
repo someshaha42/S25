@@ -85,14 +85,14 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val TransformPanelBackdrop = Color(0xFF474C57)
-private val TransformRailBg = Color(0xFF2B2F37)
-private val TransformActiveTabBg = Color(0xFF191C22)
-private val TransformReadoutBg = Color(0xFF2B2F37)
-private val TransformAccentGold = Color(0xFFF6C334)
-private val TransformInactiveIcon = Color(0xFFDDE1E8)
-private val TransformHintText = Color(0xFFC9CED8)
-private val TransformFrameColor = Color(0x88FFFFFF)
+private val TransformPanelBackdrop = com.example.ui.theme.S5NavySurface
+private val TransformRailBg = com.example.ui.theme.S5NavyRecessed
+private val TransformActiveTabBg = com.example.ui.theme.S5AccentBlueSurface
+private val TransformReadoutBg = com.example.ui.theme.S5NavyRecessed
+private val TransformAccentGold = com.example.ui.theme.S5AccentBlue
+private val TransformInactiveIcon = com.example.ui.theme.S5TextSecondary
+private val TransformHintText = com.example.ui.theme.S5TextSecondary
+private val TransformFrameColor = com.example.ui.theme.S5GlassBorder
 
 /**
  * Compact centered Transform Option Panel matching the Curve Graph panel's exact
