@@ -180,6 +180,7 @@ object AppExportManager {
                         completionCounter += 1L
                         completionCounter
                     }
+                    val elapsedMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
                     _state.value = AppExportSnapshot(
                         exportState = ExportState.Success(
                             format = fmt,
@@ -190,7 +191,8 @@ object AppExportManager {
                             fileSizeLabel = result.fileSizeLabel,
                             durationLabel = result.durationLabel,
                             mimeType = result.mimeType,
-                            previewBitmap = result.previewBitmap
+                            previewBitmap = result.previewBitmap,
+                            elapsedMillis = elapsedMillis
                         ),
                         projectId = project.id,
                         projectName = project.name,

@@ -1216,15 +1216,14 @@ private fun ExportCompleteScreen(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SummaryKeyValue("File", state.displayName)
+                SummaryKeyValue(
+                    "Complete Task",
+                    ProjectMediaExporter.formatElapsedMinutes(state.elapsedMillis ?: 0L)
+                )
                 HorizontalHairline()
-                SummaryKeyValue("Format", state.specSummary)
+                SummaryKeyValue("File Size", state.fileSizeLabel)
                 HorizontalHairline()
-                SummaryKeyValue("Size", state.fileSizeLabel)
-                if (state.durationLabel != null) {
-                    HorizontalHairline()
-                    SummaryKeyValue("Duration", state.durationLabel)
-                }
+                SummaryKeyValue("Total Duration", state.durationLabel ?: "00:00")
             }
         }
 

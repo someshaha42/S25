@@ -97,7 +97,8 @@ sealed interface ExportState {
         val durationLabel: String?,
         val mimeType: String,
         val previewBitmap: Bitmap? = null,
-        val isAlreadyExported: Boolean = false
+        val isAlreadyExported: Boolean = false,
+        val elapsedMillis: Long? = null
     ) : ExportState
 
     data class Error(
@@ -174,6 +175,11 @@ object ProjectMediaExporter {
         val mins = totalSec / 60L
         val secs = totalSec % 60L
         return String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
+
+    fun formatElapsedMinutes(elapsedMillis: Long): String {
+        val totalMinutes = elapsedMillis.coerceAtLeast(0L).toDouble() / 60_000.0
+        return String.format(Locale.US, "%05.2f min", totalMinutes)
     }
 
     private fun buildFileName(projectName: String, ext: String): String {
